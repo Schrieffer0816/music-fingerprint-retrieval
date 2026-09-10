@@ -1,0 +1,75 @@
+# Python environments and generated files
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+configs/local.*
+
+# Editors, notebook checkpoints and OS files
+.idea/
+.vscode/
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+Desktop.ini
+~$*
+*.swp
+*.swo
+*.tmp
+*.log
+
+# Local audio and video, regardless of storage location
+*.[wW][aA][vV]
+*.[fF][lL][aA][cC]
+*.[mM][pP]3
+*.[mM]4[aA]
+*.[aA][aA][cC]
+*.[oO][gG][gG]
+*.[aA][iI][fF]
+*.[aA][iI][fF][fF]
+*.[wW][mM][aA]
+*.[mM][pP]4
+*.[mM][oO][vV]
+*.[aA][vV][iI]
+*.[mM][kK][vV]
+*.[wW][eE][bB][mM]
+
+# Large or reproducible local outputs; keep directory placeholders
+/data/raw/*
+!/data/raw/.gitkeep
+/data/processed/*
+!/data/processed/.gitkeep
+/data/features/*
+!/data/features/.gitkeep
+/results/runs/*
+!/results/runs/.gitkeep
+/deliverables/*
+!/deliverables/.gitkeep
+/cache/
+/tmp/
+
+# Local development notes and working documents; never commit
+/docs/local/
+
+# Download and export archives
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+*.tgz
