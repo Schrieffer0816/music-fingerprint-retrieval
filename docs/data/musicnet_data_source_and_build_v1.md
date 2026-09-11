@@ -52,6 +52,24 @@ data/manifests/musicnet_small_frozen_v1.csv
 
 The frozen set contains 37 records. Any 10-second segments created later keep the `split` of their source recording and are not randomly reassigned.
 
+After creating the frozen set, run:
+
+```bash
+python scripts/prepare_segments.py
+```
+
+The script reads the frozen manifest and local WAV files, converts each track to mono, resamples it to 22050 Hz, and makes non-overlapping complete 10-second segments. A final part shorter than 10 seconds is dropped. The script only writes the local segment manifest `data/processed/musicnet_small_segments_v1.csv`; it does not copy or save new audio files. The segment manifest is a local intermediate file.
+
+Then run:
+
+```bash
+python scripts/extract_features.py
+```
+
+The script extracts a 96-bin log-magnitude CQT and a 12-dimensional Chroma feature for each segment. It saves one file per segment under `data/features/musicnet_small_v1/segments/` and writes the index `musicnet_small_features_v1.csv`. The current defaults are `hop_length=512`, `fmin=A0`, and `bins_per_octave=12`. The feature files and index are local intermediate files.
+
+To inspect the cached features, open `notebooks/feature_exploration.ipynb` in VS Code or Jupyter. The notebook checks all 1,566 feature files for finite values, matching frame counts, and a valid time axis. It plots CQT and Chroma for a target reference, two same-work examples, and an out-of-library example. The plots are for inspection and are not used to tune test results.
+
 ## 4. Frozen-set selection rules
 
 The frozen set is not selected automatically from audio-audit results. Instead, track IDs are chosen in advance according to the purpose of each experiment, and `scripts/freeze_small_dataset.py` creates the set from these fixed lists. This gives the same manifest on every run and keeps development separate from final testing.
@@ -87,7 +105,12 @@ The scripts check that reference and query tracks do not overlap, that queries f
 | `data/manifests/musicnet_small_frozen_v1.csv`          | First frozen experiment CSV file        |
 | `scripts/select_musicnet_library.py`                   | Original MusicNet → full candidate pool |
 | `scripts/freeze_small_dataset.py`                      | Full candidate pool → frozen set        |
+| `scripts/prepare_segments.py`                          | Frozen tracks → 10-second segment manifest |
+| `scripts/extract_features.py`                          | Segments → CQT and Chroma features     |
+| `src/audio_io.py`                                      | Audio reading, resampling, and slicing |
+| `src/features.py`                                      | CQT and Chroma extraction               |
+| `notebooks/feature_exploration.ipynb`                  | Feature checks and CQT/Chroma plots     |
 
 ## 7. Current scope and limitations
 
-This is a basic experimental dataset based on metadata. Complete listening checks, checks of whether recordings are distinct, and license verification are not yet finished, and CQT, Chroma, and DTW features have not yet been generated. The MusicNet CSV files support initial retrieval development for the same piece and movement. Full cross-instrument tests using guitar queries and public demonstrations still require query audio with an open license or recorded by us.
+This is a basic experimental dataset and feature baseline. CQT and Chroma features have now been generated for the 1,566 frozen segments, and the F03 exploration notebook checks and plots them. DTW matching, segment-result aggregation, and work-level retrieval are not yet implemented. Complete listening checks, checks of whether recordings are distinct, and license verification are also not finished. Full cross-instrument tests using guitar queries and public demonstrations still require query audio with an open license or recorded by us.

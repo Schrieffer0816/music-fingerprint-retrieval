@@ -1,0 +1,7 @@
+# Audio and manifest processing
+librosa
+soundfile
+numpy
+pandas
+matplotlib
+ipykernel
