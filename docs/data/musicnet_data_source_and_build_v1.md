@@ -19,7 +19,7 @@ python scripts/select_musicnet_library.py \
   --audio-root "PATH/musicnet"
 ```
 
-The script processes only the original data. It does not contain the IDs of the 20-track quick-test set and does not read recognition results. It groups records by composer, catalogue number, and full movement name. Within each group, the smallest numeric MusicNet ID becomes the temporary reference; the remaining records become alternative query tracks. This is a repeatable rule for removing duplicates, not a ranking of recording quality.
+The script processes only the original data and does not read recognition results. It groups records by composer, catalogue number, and full movement name. Within each group, the smallest numeric MusicNet ID becomes the temporary reference; the remaining records become alternative query tracks. This is a repeatable rule for removing duplicates, not a ranking of recording quality.
 
 The current 330 records produce:
 
@@ -52,7 +52,21 @@ data/manifests/musicnet_small_frozen_v1.csv
 
 The frozen set contains 37 records. Any 10-second segments created later keep the `split` of their source recording and are not randomly reassigned.
 
-## 4. Data splits and leakage checks
+## 4. Frozen-set selection rules
+
+The frozen set is not selected automatically from audio-audit results. Instead, track IDs are chosen in advance according to the purpose of each experiment, and `scripts/freeze_small_dataset.py` creates the set from these fixed lists. This gives the same manifest on every run and keeps development separate from final testing.
+
+| Data object | Selection rule | Main purpose |
+| ----------- | -------------- | ------------ |
+| 20 reference tracks | Include the first movement of _Moonlight Sonata_, works with alternative recordings, and representative tracks from different composers and instruments/ensembles | Build a small library that runs quickly and covers same-work matching and diversity comparisons |
+| 4 development queries | Choose alternative recordings of the same works for development | Debug audio reading, slicing, feature extraction, and retrieval |
+| 4 validation queries | Choose alternative recordings of the same works, separately from development | Select thresholds, segment aggregation, and rejection rules; not used for final reported scores |
+| 4 test queries | Reserve alternative recordings of the same works separately from the first two groups | Test same-work retrieval after parameters and rules are fixed |
+| 5 out-of-library rejection samples | Choose tracks whose works are not in the 20-track reference library | Check whether the system rejects a query for which the library has no matching work |
+
+The exact IDs and split lists are stored in `scripts/freeze_small_dataset.py`. The script also checks that reference and query tracks do not overlap, that the same work/movement unit (`work_id`) does not cross query splits, and that out-of-library samples are not part of the 20-track reference library.
+
+## 5. Data splits and leakage checks
 
 | Data role              | Count | Purpose                                                 |
 | ---------------------- | ----: | ------------------------------------------------------- |
@@ -64,7 +78,7 @@ The frozen set contains 37 records. Any 10-second segments created later keep th
 
 The scripts check that reference and query tracks do not overlap, that queries from the same piece and movement unit (`work_id`) do not cross query splits, and that out-of-library works are absent from the 20-track reference library. If the 304-track full reference library is used, the current five out-of-library samples must be redesigned.
 
-## 5. Files and scripts
+## 6. Files and scripts
 
 | File/script                                            | Purpose                                 |
 | ------------------------------------------------------ | --------------------------------------- |
@@ -74,6 +88,6 @@ The scripts check that reference and query tracks do not overlap, that queries f
 | `scripts/select_musicnet_library.py`                   | Original MusicNet → full candidate pool |
 | `scripts/freeze_small_dataset.py`                      | Full candidate pool → frozen set        |
 
-## 6. Current scope and limitations
+## 7. Current scope and limitations
 
 This is a basic experimental dataset based on metadata. Complete listening checks, checks of whether recordings are distinct, and license verification are not yet finished, and CQT, Chroma, and DTW features have not yet been generated. The MusicNet CSV files support initial retrieval development for the same piece and movement. Full cross-instrument tests using guitar queries and public demonstrations still require query audio with an open license or recorded by us.
