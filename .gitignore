@@ -66,6 +66,9 @@ Desktop.ini
 # Local development notes and working documents; never commit
 /docs/local/
 
+# Local test artifacts
+/tests/
+
 # Download and export archives
 *.zip
 *.7z
