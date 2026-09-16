@@ -15,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.aggregation import OUTPUT_FIELDS, aggregate_query_matches
 from src.audio_io import load_mono_audio, split_full_segments
+from src.coarse_screening import rank_query_work_candidates, summarize_chroma
 from src.dtw import ordinary_dtw
 from src.features import extract_cqt_and_chroma
 
@@ -23,9 +24,10 @@ DEFAULT_FEATURE_INDEX = Path(
     "data/features/musicnet_small_v1/musicnet_small_features_v1.csv"
 )
 DEFAULT_FEATURE_ROOT = Path("data/features/musicnet_small_v1")
-DEFAULT_OUTPUT = Path("results/runs/audio_query_work_dtw_v1.csv")
+DEFAULT_OUTPUT = Path("results/runs/audio_query_work_coarse_dtw_v1.csv")
 DEFAULT_SAMPLE_RATE = 22050
 DEFAULT_SEGMENT_SECONDS = 10.0
+DEFAULT_COARSE_TOP_K = 10
 
 INDEX_FIELDS = [
     "segment_id",
@@ -33,6 +35,15 @@ INDEX_FIELDS = [
     "work_id",
     "split",
     "feature_relpath",
+]
+
+AUDIO_OUTPUT_FIELDS = OUTPUT_FIELDS + [
+    "coarse_candidate_rank",
+    "coarse_score",
+    "coarse_top_k",
+    "coarse_elapsed_seconds",
+    "dtw_reference_segment_count",
+    "dtw_elapsed_seconds",
 ]
 
 
@@ -53,19 +64,20 @@ def check_index_rows(rows):
 
 def load_feature(row, feature_root, feature_name):
     """Load one cached CQT or Chroma matrix."""
+    stored_feature_name = "cqt_db" if feature_name == "cqt" else feature_name
     feature_path = feature_root / Path(row["feature_relpath"])
     if not feature_path.is_file():
         raise FileNotFoundError(str(feature_path))
 
     with np.load(feature_path, allow_pickle=False) as data:
-        if feature_name not in data:
+        if stored_feature_name not in data:
             raise ValueError(
                 "Feature file does not contain "
                 + feature_name
                 + ": "
                 + str(feature_path)
             )
-        matrix = np.asarray(data[feature_name], dtype=np.float32)
+        matrix = np.asarray(data[stored_feature_name], dtype=np.float32)
     if matrix.ndim != 2 or matrix.shape[1] == 0:
         raise ValueError("Invalid feature matrix: " + str(feature_path))
     if not np.isfinite(matrix).all():
@@ -118,6 +130,25 @@ def choose_feature(cqt, chroma, feature_name):
     return chroma
 
 
+def select_coarse_reference_rows(reference_rows, coarse_rows, coarse_top_k):
+    """Keep all reference segments belonging to the selected works.
+
+    The coarse stage ranks works, so this selection keeps every segment from
+    each selected work before the frame-level DTW stage. A value of zero
+    disables coarse screening and returns the complete reference set.
+    """
+    if coarse_top_k == 0:
+        return list(reference_rows)
+    selected_work_ids = {
+        row["reference_work_id"] for row in coarse_rows[:coarse_top_k]
+    }
+    if not selected_work_ids:
+        raise ValueError("Coarse screening returned no candidate works")
+    return [
+        row for row in reference_rows if row["work_id"] in selected_work_ids
+    ]
+
+
 def retrieve_audio_query(
     query_audio,
     rows,
@@ -128,8 +159,16 @@ def retrieve_audio_query(
     top_k=5,
     max_query_segments=None,
     max_reference_segments=None,
+    coarse_top_k=DEFAULT_COARSE_TOP_K,
 ):
-    """Return work-level results for one audio file."""
+    """Return work-level results for one audio file.
+
+    Chroma summaries screen the reference works before frame-level DTW. Set
+    ``coarse_top_k`` to zero to run the complete DTW baseline instead.
+    """
+    if coarse_top_k < 0:
+        raise ValueError("coarse_top_k must be zero or positive")
+
     samples, actual_sample_rate = load_mono_audio(query_audio, sample_rate)
     segments = split_full_segments(samples, actual_sample_rate, segment_seconds)
     if not segments:
@@ -150,30 +189,86 @@ def retrieve_audio_query(
         actual_sample_rate,
         segment_seconds,
     )
-    reference_features = {
-        row["segment_id"]: load_feature(row, feature_root, feature_name)
-        for row in reference_rows
-    }
+    reference_features = {}
+    reference_chroma_summaries = {}
+    for row in reference_rows:
+        reference_feature = load_feature(row, feature_root, feature_name)
+        reference_features[row["segment_id"]] = reference_feature
+        if coarse_top_k > 0:
+            chroma = (
+                reference_feature
+                if feature_name == "chroma"
+                else load_feature(row, feature_root, "chroma")
+            )
+            reference_chroma_summaries[row["segment_id"]] = summarize_chroma(
+                chroma
+            )
 
-    all_match_rows = []
-    started = time.perf_counter()
+    total_started = time.perf_counter()
+    query_features = {}
+    query_chroma_summaries = {}
     for query_row, samples_segment in zip(query_rows, segments):
         cqt, chroma = extract_cqt_and_chroma(samples_segment, actual_sample_rate)
-        query_features = choose_feature(cqt, chroma, feature_name)
-        for reference_row in reference_rows:
+        query_features[query_row["segment_id"]] = choose_feature(
+            cqt, chroma, feature_name
+        )
+        if coarse_top_k > 0:
+            query_chroma_summaries[query_row["segment_id"]] = summarize_chroma(
+                chroma
+            )
+
+    coarse_rows = []
+    coarse_elapsed = 0.0
+    if coarse_top_k > 0:
+        summaries = dict(reference_chroma_summaries)
+        summaries.update(query_chroma_summaries)
+        coarse_started = time.perf_counter()
+        coarse_rows = rank_query_work_candidates(
+            query_rows,
+            reference_rows,
+            summaries,
+            top_k=None,
+        )
+        coarse_elapsed = time.perf_counter() - coarse_started
+
+    dtw_reference_rows = select_coarse_reference_rows(
+        reference_rows, coarse_rows, coarse_top_k
+    )
+    all_match_rows = []
+    dtw_started = time.perf_counter()
+    for query_row in query_rows:
+        query_feature = query_features[query_row["segment_id"]]
+        for reference_row in dtw_reference_rows:
             result = ordinary_dtw(
-                query_features,
+                query_feature,
                 reference_features[reference_row["segment_id"]],
             )
             all_match_rows.append(
                 make_match_row(query_row, reference_row, result, feature_name)
             )
-    elapsed = time.perf_counter() - started
-    return aggregate_query_matches(
+    dtw_elapsed = time.perf_counter() - dtw_started
+    total_elapsed = time.perf_counter() - total_started
+    output_rows = aggregate_query_matches(
         all_match_rows,
         top_k=top_k,
-        query_elapsed_seconds="{:.6f}".format(elapsed),
+        query_elapsed_seconds="{:.6f}".format(total_elapsed),
     )
+    coarse_by_work = {
+        row["reference_work_id"]: row for row in coarse_rows
+    }
+    for row in output_rows:
+        coarse = coarse_by_work.get(row["reference_work_id"])
+        row["coarse_candidate_rank"] = (
+            coarse["candidate_rank"] if coarse is not None else ""
+        )
+        row["coarse_score"] = (
+            coarse["coarse_score"] if coarse is not None else ""
+        )
+        row["coarse_top_k"] = coarse_top_k if coarse_top_k > 0 else "0"
+        row["coarse_elapsed_seconds"] = "{:.6f}".format(coarse_elapsed)
+        row["dtw_reference_segment_count"] = len(dtw_reference_rows)
+        row["dtw_elapsed_seconds"] = "{:.6f}".format(dtw_elapsed)
+    return output_rows
 
 
 def format_output_rows(rows):
@@ -181,8 +276,15 @@ def format_output_rows(rows):
     formatted = []
     for row in rows:
         item = dict(row)
-        item["aggregate_dtw_score"] = "{:.6f}".format(row["aggregate_dtw_score"])
-        item["best_segment_score"] = "{:.6f}".format(row["best_segment_score"])
+        for field in (
+            "aggregate_dtw_score",
+            "best_segment_score",
+            "coarse_score",
+            "coarse_elapsed_seconds",
+            "dtw_elapsed_seconds",
+        ):
+            if item.get(field, "") != "":
+                item[field] = "{:.6f}".format(float(item[field]))
         formatted.append(item)
     return formatted
 
@@ -191,7 +293,7 @@ def write_csv(path, rows):
     """Write UTF-8 CSV results."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8-sig", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=OUTPUT_FIELDS)
+        writer = csv.DictWriter(file, fieldnames=AUDIO_OUTPUT_FIELDS)
         writer.writeheader()
         writer.writerows(format_output_rows(rows))
 
@@ -208,6 +310,12 @@ def main():
     parser.add_argument("--sample-rate", type=int, default=DEFAULT_SAMPLE_RATE)
     parser.add_argument("--segment-seconds", type=float, default=DEFAULT_SEGMENT_SECONDS)
     parser.add_argument("--top-k", type=int, default=5)
+    parser.add_argument(
+        "--coarse-top-k",
+        type=int,
+        default=DEFAULT_COARSE_TOP_K,
+        help="Keep this many Chroma-ranked works before DTW; use 0 to disable",
+    )
     parser.add_argument("--max-query-segments", type=int, default=None)
     parser.add_argument("--max-reference-segments", type=int, default=None)
     args = parser.parse_args()
@@ -224,6 +332,8 @@ def main():
         raise ValueError("segment-seconds must be positive")
     if args.top_k <= 0:
         raise ValueError("top-k must be positive")
+    if args.coarse_top_k < 0:
+        raise ValueError("coarse-top-k must be zero or positive")
     if args.max_query_segments is not None and args.max_query_segments <= 0:
         raise ValueError("max-query-segments must be positive")
     if args.max_reference_segments is not None and args.max_reference_segments <= 0:
@@ -241,9 +351,11 @@ def main():
         args.top_k,
         args.max_query_segments,
         args.max_reference_segments,
+        args.coarse_top_k,
     )
     write_csv(args.output, output_rows)
     print("Query audio:", args.query_audio)
+    print("Coarse candidate K:", args.coarse_top_k)
     print("Result rows:", len(output_rows))
     print("Output:", args.output)
 
