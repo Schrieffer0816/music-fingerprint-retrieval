@@ -28,6 +28,22 @@ The current 330 records produce:
 
 The script checks basic WAV structure and data length, but does not copy audio, extract features, or create the frozen split.
 
+### 2.1: build the formal experiment manifest
+
+Run:
+
+```bash
+python scripts/data/build_full_experiment_manifest.py
+```
+
+This combines the two full CSV files into:
+
+```text
+data/manifests/musicnet_full_experiment_v1.csv
+```
+
+The combined manifest contains 304 reference tracks and 26 test queries, for 330 unique tracks in total. It marks reference rows with `split=reference` and query rows with `split=test`. Each query is linked to the reference track with the same `work_id` through `reference_track_id`. This is a fixed curated split for the formal experiment; it is not a leave-one-track-out query set for every MusicNet recording.
+
 ## 3. Step 2: build the frozen set
 
 Run:
@@ -104,6 +120,7 @@ The scripts check that reference and query tracks do not overlap, that queries f
 | `data/manifests/musicnet_query_candidates_full_v1.csv` | Full alternative-query CSV file         |
 | `data/manifests/musicnet_small_frozen_v1.csv`          | First frozen experiment CSV file        |
 | `scripts/data/select_musicnet_library.py`              | Original MusicNet → full candidate pool |
+| `scripts/data/build_full_experiment_manifest.py`       | Full reference/query CSVs → formal experiment manifest |
 | `scripts/data/freeze_small_dataset.py`                 | Full candidate pool → frozen set        |
 | `scripts/preprocessing/prepare_segments.py`            | Frozen tracks → 10-second segment manifest |
 | `scripts/preprocessing/extract_features.py`            | Segments → CQT and Chroma features     |

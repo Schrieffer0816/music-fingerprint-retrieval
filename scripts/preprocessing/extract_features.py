@@ -28,6 +28,7 @@ DEFAULT_SEGMENT_MANIFEST = Path(
 )
 DEFAULT_AUDIO_ROOT = Path("data/raw/musicnet")
 DEFAULT_OUTPUT_DIR = Path("data/features/musicnet_small_v1")
+DEFAULT_INDEX_NAME = "musicnet_small_features_v1.csv"
 
 SEGMENT_FIELDS = [
     "segment_id",
@@ -183,6 +184,7 @@ def main():
     )
     parser.add_argument("--audio-root", type=Path, default=DEFAULT_AUDIO_ROOT)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--index-name", default=DEFAULT_INDEX_NAME)
     parser.add_argument("--sample-rate", type=int, default=22050)
     parser.add_argument("--segment-seconds", type=float, default=10.0)
     parser.add_argument("--hop-length", type=int, default=DEFAULT_HOP_LENGTH)
@@ -227,7 +229,7 @@ def main():
         args.bins_per_octave,
         args.n_chroma,
     )
-    index_path = args.output_dir / "musicnet_small_features_v1.csv"
+    index_path = args.output_dir / args.index_name
     write_csv(index_path, feature_rows)
     print("Segments processed:", len(feature_rows))
     print("Feature index:", index_path)
