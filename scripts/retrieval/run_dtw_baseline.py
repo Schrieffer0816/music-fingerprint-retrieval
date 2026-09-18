@@ -1,7 +1,8 @@
-"""Run ordinary DTW retrieval and aggregate results to the work level."""
+"""Run segment-to-segment ordinary DTW retrieval on cached features."""
 
 import argparse
 import csv
+import json
 import sys
 import time
 from pathlib import Path
@@ -9,11 +10,10 @@ from pathlib import Path
 import numpy as np
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.aggregation import OUTPUT_FIELDS, aggregate_query_matches
 from src.dtw import ordinary_dtw
 
 
@@ -21,7 +21,7 @@ DEFAULT_FEATURE_INDEX = Path(
     "data/features/musicnet_small_v1/musicnet_small_features_v1.csv"
 )
 DEFAULT_FEATURE_ROOT = Path("data/features/musicnet_small_v1")
-DEFAULT_OUTPUT = Path("results/runs/work_dtw_baseline_v1.csv")
+DEFAULT_OUTPUT = Path("results/runs/segment_dtw_baseline_v1.csv")
 DEFAULT_QUERY_SPLITS = "development,validation,test,ood_test"
 
 INDEX_FIELDS = [
@@ -30,6 +30,24 @@ INDEX_FIELDS = [
     "work_id",
     "split",
     "feature_relpath",
+]
+OUTPUT_FIELDS = [
+    "query_segment_id",
+    "query_track_id",
+    "query_work_id",
+    "query_split",
+    "query_start_seconds",
+    "reference_segment_id",
+    "reference_track_id",
+    "reference_work_id",
+    "reference_start_seconds",
+    "rank",
+    "feature_name",
+    "dtw_cost",
+    "dtw_score",
+    "path_length",
+    "alignment_path",
+    "query_elapsed_seconds",
 ]
 
 
@@ -78,8 +96,8 @@ def parse_splits(value):
     return splits
 
 
-def make_match_row(query_row, reference_row, result, feature_name):
-    """Create a compact row for aggregation."""
+def make_result_row(query_row, reference_row, rank, feature_name, result, elapsed):
+    """Create one output row for a ranked match."""
     return {
         "query_segment_id": query_row["segment_id"],
         "query_track_id": query_row["track_id"],
@@ -90,31 +108,21 @@ def make_match_row(query_row, reference_row, result, feature_name):
         "reference_track_id": reference_row["track_id"],
         "reference_work_id": reference_row["work_id"],
         "reference_start_seconds": reference_row.get("start_seconds", ""),
+        "rank": rank,
         "feature_name": feature_name,
-        "dtw_cost": result["dtw_cost"],
-        "dtw_score": result["dtw_score"],
+        "dtw_cost": "{:.6f}".format(result["dtw_cost"]),
+        "dtw_score": "{:.6f}".format(result["dtw_score"]),
         "path_length": result["path_length"],
+        "alignment_path": json.dumps(
+            result.get("alignment_path", []), separators=(",", ":")
+        ),
+        "query_elapsed_seconds": "{:.6f}".format(elapsed),
     }
 
 
-def group_by_query_track(rows):
-    """Keep query tracks and their segments in first-seen order."""
-    groups = {}
-    for row in rows:
-        groups.setdefault(row["track_id"], []).append(row)
-    return groups
-
-
-def retrieve_work_level(
-    rows,
-    feature_root,
-    feature_name,
-    query_splits,
-    top_k,
-    max_query_segments=None,
-    max_reference_segments=None,
-):
-    """Return work-level Top-K results for each selected query track."""
+def retrieve(rows, feature_root, feature_name, query_splits, top_k,
+             max_query_segments=None, max_reference_segments=None):
+    """Return top-k reference matches for each selected query segment."""
     reference_rows = [row for row in rows if row["split"] == "reference"]
     query_rows = [row for row in rows if row["split"] in query_splits]
     if max_reference_segments is not None:
@@ -131,41 +139,38 @@ def retrieve_work_level(
         for row in reference_rows
     }
     output_rows = []
-    query_groups = group_by_query_track(query_rows)
-    for query_index, query_track_rows in enumerate(query_groups.values(), start=1):
-        all_match_rows = []
+    for query_index, query_row in enumerate(query_rows, start=1):
+        query_features = load_feature(query_row, feature_root, feature_name)
         started = time.perf_counter()
-        for query_row in query_track_rows:
-            query_features = load_feature(query_row, feature_root, feature_name)
-            for reference_row in reference_rows:
-                result = ordinary_dtw(
-                    query_features,
-                    reference_features[reference_row["segment_id"]],
-                )
-                all_match_rows.append(
-                    make_match_row(query_row, reference_row, result, feature_name)
-                )
-        elapsed = time.perf_counter() - started
-        output_rows.extend(
-            aggregate_query_matches(
-                all_match_rows,
-                top_k=top_k,
-                query_elapsed_seconds="{:.6f}".format(elapsed),
+        matches = []
+        for reference_row in reference_rows:
+            result = ordinary_dtw(
+                query_features,
+                reference_features[reference_row["segment_id"]],
             )
-        )
-        print("Processed query tracks:", query_index, "/", len(query_groups))
+            matches.append((result["dtw_score"], reference_row, result))
+        elapsed = time.perf_counter() - started
+        matches.sort(key=lambda item: item[0])
+        for rank, (_, reference_row, result) in enumerate(matches[:top_k], start=1):
+            # Score all candidates without storing paths. Recompute only the
+            # displayed Top-K matches with their paths for traceable output.
+            result = ordinary_dtw(
+                query_features,
+                reference_features[reference_row["segment_id"]],
+                return_path=True,
+            )
+            output_rows.append(
+                make_result_row(
+                    query_row,
+                    reference_row,
+                    rank,
+                    feature_name,
+                    result,
+                    elapsed,
+                )
+            )
+        print("Processed query segments:", query_index, "/", len(query_rows))
     return output_rows
-
-
-def format_output_rows(rows):
-    """Format numeric values for stable CSV output."""
-    formatted = []
-    for row in rows:
-        item = dict(row)
-        item["aggregate_dtw_score"] = "{:.6f}".format(row["aggregate_dtw_score"])
-        item["best_segment_score"] = "{:.6f}".format(row["best_segment_score"])
-        formatted.append(item)
-    return formatted
 
 
 def write_csv(path, rows):
@@ -174,12 +179,12 @@ def write_csv(path, rows):
     with path.open("w", encoding="utf-8-sig", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=OUTPUT_FIELDS)
         writer.writeheader()
-        writer.writerows(format_output_rows(rows))
+        writer.writerows(rows)
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run ordinary DTW retrieval and aggregate results by work."
+        description="Run ordinary DTW retrieval for cached audio segments."
     )
     parser.add_argument("--feature-index", type=Path, default=DEFAULT_FEATURE_INDEX)
     parser.add_argument("--feature-root", type=Path, default=DEFAULT_FEATURE_ROOT)
@@ -204,7 +209,7 @@ def main():
 
     rows = read_csv(args.feature_index)
     check_index_rows(rows)
-    output_rows = retrieve_work_level(
+    output_rows = retrieve(
         rows,
         args.feature_root,
         args.feature,

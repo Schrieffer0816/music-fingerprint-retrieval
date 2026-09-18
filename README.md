@@ -41,7 +41,11 @@ music-fingerprint-retrieval/
 ├── src/                  # Audio processing, retrieval, and evaluation logic
 ├── tests/                # Automated checks
 ├── configs/              # Feature, retrieval, and experiment parameters
-├── scripts/              # Entry points for data preparation and batch experiments
+├── scripts/              # Entry points grouped by development stage
+│   ├── data/             # Dataset selection and frozen manifests
+│   ├── preprocessing/    # Audio segmentation and feature extraction
+│   ├── retrieval/        # Segment and work-level retrieval
+│   └── evaluation/       # Coarse-screening evaluation
 ├── notebooks/            # Feature exploration and ablation experiments
 ├── app/                  # Demo interface
 ├── data/                 # Data manifests, local audio, and features

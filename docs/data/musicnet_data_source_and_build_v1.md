@@ -14,7 +14,7 @@ The current metadata contains 330 records. The repository stores only CSV files 
 Run:
 
 ```bash
-python scripts/select_musicnet_library.py \
+python scripts/data/select_musicnet_library.py \
   --metadata "PATH/musicnet_metadata.csv" \
   --audio-root "PATH/musicnet"
 ```
@@ -33,7 +33,7 @@ The script checks basic WAV structure and data length, but does not copy audio, 
 Run:
 
 ```bash
-python scripts/freeze_small_dataset.py
+python scripts/data/freeze_small_dataset.py
 ```
 
 The script reads only the two full CSV files from Step 1. It does not directly read the original metadata, WAV files, or retrieval results. Based on the project design, it creates the first frozen set:
@@ -42,7 +42,7 @@ The script reads only the two full CSV files from Step 1. It does not directly r
 - 12 alternative recordings of the same piece and movement: 4 development, 4 validation, and 4 test queries;
 - 5 out-of-library rejection samples relative to the 20-track reference library.
 
-The 20 reference tracks are used for quick runs. They include the first movement of _Moonlight Sonata_, works with other recordings of the same piece, and comparison tracks covering different composers and instruments/ensembles. The exact IDs and split rules are kept in `scripts/freeze_small_dataset.py`.
+The 20 reference tracks are used for quick runs. They include the first movement of _Moonlight Sonata_, works with other recordings of the same piece, and comparison tracks covering different composers and instruments/ensembles. The exact IDs and split rules are kept in `scripts/data/freeze_small_dataset.py`.
 
 Output:
 
@@ -55,7 +55,7 @@ The frozen set contains 37 records. Any 10-second segments created later keep th
 After creating the frozen set, run:
 
 ```bash
-python scripts/prepare_segments.py
+python scripts/preprocessing/prepare_segments.py
 ```
 
 The script reads the frozen manifest and local WAV files, converts each track to mono, resamples it to 22050 Hz, and makes non-overlapping complete 10-second segments. A final part shorter than 10 seconds is dropped. The script only writes the local segment manifest `data/processed/musicnet_small_segments_v1.csv`; it does not copy or save new audio files. The segment manifest is a local intermediate file.
@@ -63,7 +63,7 @@ The script reads the frozen manifest and local WAV files, converts each track to
 Then run:
 
 ```bash
-python scripts/extract_features.py
+python scripts/preprocessing/extract_features.py
 ```
 
 The script extracts a 96-bin log-magnitude CQT and a 12-dimensional Chroma feature for each segment. It saves one file per segment under `data/features/musicnet_small_v1/segments/` and writes the index `musicnet_small_features_v1.csv`. The current defaults are `hop_length=512`, `fmin=A0`, and `bins_per_octave=12`. The feature files and index are local intermediate files.
@@ -72,7 +72,7 @@ To inspect the cached features, open `notebooks/feature_exploration.ipynb` in VS
 
 ## 4. Frozen-set selection rules
 
-The frozen set is not selected automatically from audio-audit results. Instead, track IDs are chosen in advance according to the purpose of each experiment, and `scripts/freeze_small_dataset.py` creates the set from these fixed lists. This gives the same manifest on every run and keeps development separate from final testing.
+The frozen set is not selected automatically from audio-audit results. Instead, track IDs are chosen in advance according to the purpose of each experiment, and `scripts/data/freeze_small_dataset.py` creates the set from these fixed lists. This gives the same manifest on every run and keeps development separate from final testing.
 
 | Data object | Selection rule | Main purpose |
 | ----------- | -------------- | ------------ |
@@ -82,7 +82,7 @@ The frozen set is not selected automatically from audio-audit results. Instead, 
 | 4 test queries | Reserve alternative recordings of the same works separately from the first two groups | Test same-work retrieval after parameters and rules are fixed |
 | 5 out-of-library rejection samples | Choose tracks whose works are not in the 20-track reference library | Check whether the system rejects a query for which the library has no matching work |
 
-The exact IDs and split lists are stored in `scripts/freeze_small_dataset.py`. The script also checks that reference and query tracks do not overlap, that the same work/movement unit (`work_id`) does not cross query splits, and that out-of-library samples are not part of the 20-track reference library.
+The exact IDs and split lists are stored in `scripts/data/freeze_small_dataset.py`. The script also checks that reference and query tracks do not overlap, that the same work/movement unit (`work_id`) does not cross query splits, and that out-of-library samples are not part of the 20-track reference library.
 
 ## 5. Data splits and leakage checks
 
@@ -103,10 +103,10 @@ The scripts check that reference and query tracks do not overlap, that queries f
 | `data/manifests/musicnet_reference_full_v1.csv`        | Full reference candidate CSV file       |
 | `data/manifests/musicnet_query_candidates_full_v1.csv` | Full alternative-query CSV file         |
 | `data/manifests/musicnet_small_frozen_v1.csv`          | First frozen experiment CSV file        |
-| `scripts/select_musicnet_library.py`                   | Original MusicNet → full candidate pool |
-| `scripts/freeze_small_dataset.py`                      | Full candidate pool → frozen set        |
-| `scripts/prepare_segments.py`                          | Frozen tracks → 10-second segment manifest |
-| `scripts/extract_features.py`                          | Segments → CQT and Chroma features     |
+| `scripts/data/select_musicnet_library.py`              | Original MusicNet → full candidate pool |
+| `scripts/data/freeze_small_dataset.py`                 | Full candidate pool → frozen set        |
+| `scripts/preprocessing/prepare_segments.py`            | Frozen tracks → 10-second segment manifest |
+| `scripts/preprocessing/extract_features.py`            | Segments → CQT and Chroma features     |
 | `src/audio_io.py`                                      | Audio reading, resampling, and slicing |
 | `src/features.py`                                      | CQT and Chroma extraction               |
 | `notebooks/feature_exploration.ipynb`                  | Feature checks and CQT/Chroma plots     |

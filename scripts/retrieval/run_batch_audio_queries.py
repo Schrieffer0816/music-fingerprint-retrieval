@@ -8,11 +8,11 @@ from datetime import datetime
 from pathlib import Path
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from scripts.run_work_level_retrieval_from_audio import (
+from scripts.retrieval.run_work_level_retrieval_from_audio import (
     AUDIO_OUTPUT_FIELDS,
     DEFAULT_COARSE_TOP_K,
     DEFAULT_FEATURE_INDEX,
