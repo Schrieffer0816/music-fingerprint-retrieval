@@ -1,4 +1,8 @@
-"""Extract local CQT and Chroma features for the segment manifest."""
+"""Extract local CQT or STFT features and Chroma for the segment manifest.
+
+STFT extraction stores only the final Chroma by default. The full STFT can
+still be kept for a small exploratory run with ``--store-spectral``.
+"""
 
 import argparse
 import csv
@@ -19,7 +23,11 @@ from src.features import (
     DEFAULT_HOP_LENGTH,
     DEFAULT_N_BINS,
     DEFAULT_N_CHROMA,
+    DEFAULT_STFT_N_FFT,
+    DEFAULT_STFT_WIN_LENGTH,
+    DEFAULT_STFT_WINDOW,
     extract_cqt_and_chroma,
+    extract_stft_and_chroma,
 )
 
 
@@ -49,13 +57,19 @@ SEGMENT_FIELDS = [
 ]
 FEATURE_FIELDS = [
     "feature_relpath",
+    "representation",
     "cqt_bins",
     "cqt_frames",
+    "stft_bins",
+    "stft_frames",
     "chroma_bins",
     "chroma_frames",
     "hop_length",
     "fmin_hz",
     "bins_per_octave",
+    "n_fft",
+    "win_length",
+    "window",
 ]
 INDEX_FIELDS = SEGMENT_FIELDS + FEATURE_FIELDS
 
@@ -74,21 +88,50 @@ def group_by_track(rows):
     return groups
 
 
-def make_feature_row(segment_row, feature_relpath, cqt, chroma, hop_length, fmin_hz, bins_per_octave):
+def make_feature_row(
+    segment_row,
+    feature_relpath,
+    representation,
+    spectral,
+    chroma,
+    hop_length,
+    fmin_hz,
+    bins_per_octave,
+    n_fft,
+    win_length,
+    window,
+):
     """Add feature-file information to one segment row."""
     row = {field: segment_row.get(field, "") for field in SEGMENT_FIELDS}
+    row.update({field: "" for field in FEATURE_FIELDS})
     row.update(
         {
             "feature_relpath": feature_relpath,
-            "cqt_bins": cqt.shape[0],
-            "cqt_frames": cqt.shape[1],
+            "representation": representation,
             "chroma_bins": chroma.shape[0],
             "chroma_frames": chroma.shape[1],
             "hop_length": hop_length,
-            "fmin_hz": round(fmin_hz, 6),
-            "bins_per_octave": bins_per_octave,
         }
     )
+    if representation == "cqt":
+        row.update(
+            {
+                "cqt_bins": spectral.shape[0],
+                "cqt_frames": spectral.shape[1],
+                "fmin_hz": round(fmin_hz, 6),
+                "bins_per_octave": bins_per_octave,
+            }
+        )
+    else:
+        row.update(
+            {
+                "stft_bins": spectral.shape[0],
+                "stft_frames": spectral.shape[1],
+                "n_fft": n_fft,
+                "win_length": win_length,
+                "window": window,
+            }
+        )
     return row
 
 
@@ -103,6 +146,11 @@ def extract_for_rows(
     n_bins,
     bins_per_octave,
     n_chroma,
+    representation="cqt",
+    n_fft=DEFAULT_STFT_N_FFT,
+    win_length=DEFAULT_STFT_WIN_LENGTH,
+    window=DEFAULT_STFT_WINDOW,
+    store_spectral=False,
 ):
     """Extract features, loading each source track only once."""
     feature_rows = []
@@ -124,40 +172,73 @@ def extract_for_rows(
                     + segment_row["segment_id"]
                 )
             segment = segments[segment_index]
-            cqt, chroma = extract_cqt_and_chroma(
-                segment,
-                actual_sample_rate,
-                hop_length=hop_length,
-                fmin_hz=fmin_hz,
-                n_bins=n_bins,
-                bins_per_octave=bins_per_octave,
-                n_chroma=n_chroma,
-            )
+            if representation == "cqt":
+                spectral, chroma = extract_cqt_and_chroma(
+                    segment,
+                    actual_sample_rate,
+                    hop_length=hop_length,
+                    fmin_hz=fmin_hz,
+                    n_bins=n_bins,
+                    bins_per_octave=bins_per_octave,
+                    n_chroma=n_chroma,
+                )
+            elif representation == "stft":
+                spectral, chroma = extract_stft_and_chroma(
+                    segment,
+                    actual_sample_rate,
+                    hop_length=hop_length,
+                    n_fft=n_fft,
+                    win_length=win_length,
+                    window=window,
+                    n_chroma=n_chroma,
+                )
+            else:
+                raise ValueError("representation must be cqt or stft")
             relative_feature_path = Path("segments") / (
                 segment_row["segment_id"] + ".npz"
             )
             feature_path = output_dir / relative_feature_path
             feature_path.parent.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(
-                feature_path,
-                cqt_db=cqt,
-                chroma=chroma,
-                sample_rate=actual_sample_rate,
-                hop_length=hop_length,
-                fmin_hz=fmin_hz,
-                n_bins=n_bins,
-                bins_per_octave=bins_per_octave,
-                segment_id=segment_row["segment_id"],
-            )
+            feature_values = {
+                "chroma": chroma,
+                "sample_rate": actual_sample_rate,
+                "hop_length": hop_length,
+                "segment_id": segment_row["segment_id"],
+                "representation": representation,
+            }
+            if representation == "cqt":
+                feature_values.update(
+                    {
+                        "cqt_db": spectral,
+                        "fmin_hz": fmin_hz,
+                        "n_bins": n_bins,
+                        "bins_per_octave": bins_per_octave,
+                    }
+                )
+            else:
+                feature_values.update(
+                    {
+                        "n_fft": n_fft,
+                        "win_length": win_length,
+                        "window": window,
+                    }
+                )
+                if store_spectral:
+                    feature_values["stft_db"] = spectral
+            np.savez_compressed(feature_path, **feature_values)
             feature_rows.append(
                 make_feature_row(
                     segment_row,
                     relative_feature_path.as_posix(),
-                    cqt,
+                    representation,
+                    spectral,
                     chroma,
                     hop_length,
                     fmin_hz,
                     bins_per_octave,
+                    n_fft,
+                    win_length,
+                    window,
                 )
             )
         print("Processed tracks:", track_index, "/", len(groups))
@@ -175,7 +256,7 @@ def write_csv(path, rows):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Extract local CQT and Chroma features for audio segments."
+        description="Extract local CQT or STFT features and Chroma for audio segments."
     )
     parser.add_argument(
         "--segment-manifest",
@@ -187,6 +268,7 @@ def main():
     parser.add_argument("--index-name", default=DEFAULT_INDEX_NAME)
     parser.add_argument("--sample-rate", type=int, default=22050)
     parser.add_argument("--segment-seconds", type=float, default=10.0)
+    parser.add_argument("--representation", choices=["cqt", "stft"], default="cqt")
     parser.add_argument("--hop-length", type=int, default=DEFAULT_HOP_LENGTH)
     parser.add_argument("--fmin-hz", type=float, default=DEFAULT_FMIN_HZ)
     parser.add_argument("--n-bins", type=int, default=DEFAULT_N_BINS)
@@ -196,6 +278,14 @@ def main():
         default=DEFAULT_BINS_PER_OCTAVE,
     )
     parser.add_argument("--n-chroma", type=int, default=DEFAULT_N_CHROMA)
+    parser.add_argument("--n-fft", type=int, default=DEFAULT_STFT_N_FFT)
+    parser.add_argument("--win-length", type=int, default=DEFAULT_STFT_WIN_LENGTH)
+    parser.add_argument("--window", default=DEFAULT_STFT_WINDOW)
+    parser.add_argument(
+        "--store-spectral",
+        action="store_true",
+        help="Keep full STFT dB arrays in STFT NPZ files (off by default).",
+    )
     parser.add_argument(
         "--max-segments",
         type=int,
@@ -228,6 +318,11 @@ def main():
         args.n_bins,
         args.bins_per_octave,
         args.n_chroma,
+        args.representation,
+        args.n_fft,
+        args.win_length,
+        args.window,
+        args.store_spectral,
     )
     index_path = args.output_dir / args.index_name
     write_csv(index_path, feature_rows)

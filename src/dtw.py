@@ -8,9 +8,10 @@ frame to their last frame.
 import numpy as np
 
 try:
-    from numba import njit
+    from numba import njit, prange
 except Exception:  # pragma: no cover - the fallback is tested without Numba.
     njit = None
+    prange = None
 
 
 NUMBA_AVAILABLE = njit is not None
@@ -53,6 +54,8 @@ def frame_cosine_distance(query_features, reference_features):
     similarity[both_zero] = 1.0
     similarity = np.clip(similarity, -1.0, 1.0)
     return np.asarray(1.0 - similarity, dtype=np.float32)
+
+
 
 
 if NUMBA_AVAILABLE:
@@ -171,6 +174,89 @@ if NUMBA_AVAILABLE:
             previous_length = current_length
 
         return previous_cost[-1], previous_length[-1], predecessors
+
+    @njit(parallel=True, cache=True)
+    def _dtw_numba_batch_score(distances):
+        """Run ordinary DTW for a batch of distance matrices in parallel."""
+        batch_size, query_frames, reference_frames = distances.shape
+        total_costs = np.empty(batch_size, dtype=np.float64)
+        path_lengths = np.empty(batch_size, dtype=np.int32)
+
+        for batch_index in prange(batch_size):
+            total_cost, path_length = _dtw_numba_score(
+                distances[batch_index]
+            )
+            total_costs[batch_index] = total_cost
+            path_lengths[batch_index] = path_length
+
+        return total_costs, path_lengths
+
+    @njit(cache=True)
+    def _dtw_numba_feature_pair(query, reference):
+        """Build one cosine-distance matrix and run ordinary DTW."""
+        query_bins, query_frames = query.shape
+        reference_bins, reference_frames = reference.shape
+        if query_bins != reference_bins:
+            raise ValueError("query and reference must have the same number of bins")
+
+        query_norms = np.empty(query_frames, dtype=np.float32)
+        reference_norms = np.empty(reference_frames, dtype=np.float32)
+        for query_index in range(query_frames):
+            norm = np.float32(0.0)
+            for bin_index in range(query_bins):
+                value = query[bin_index, query_index]
+                norm += value * value
+            query_norms[query_index] = np.sqrt(norm)
+        for reference_index in range(reference_frames):
+            norm = np.float32(0.0)
+            for bin_index in range(reference_bins):
+                value = reference[bin_index, reference_index]
+                norm += value * value
+            reference_norms[reference_index] = np.sqrt(norm)
+
+        distances = np.empty(
+            (query_frames, reference_frames), dtype=np.float32
+        )
+        for query_index in range(query_frames):
+            for reference_index in range(reference_frames):
+                denominator = (
+                    query_norms[query_index] * reference_norms[reference_index]
+                )
+                if denominator == 0:
+                    similarity = 1.0 if (
+                        query_norms[query_index] == 0
+                        and reference_norms[reference_index] == 0
+                    ) else 0.0
+                else:
+                    dot_product = np.float32(0.0)
+                    for bin_index in range(query_bins):
+                        dot_product += (
+                            query[bin_index, query_index]
+                            * reference[bin_index, reference_index]
+                        )
+                    similarity = dot_product / denominator
+                    if similarity < -1.0:
+                        similarity = -1.0
+                    elif similarity > 1.0:
+                        similarity = 1.0
+                distances[query_index, reference_index] = 1.0 - similarity
+
+        return _dtw_numba_score(distances)
+
+    @njit(parallel=True, cache=True)
+    def _dtw_numba_feature_batch(query, references):
+        """Run feature-to-feature DTW for a batch in parallel."""
+        batch_size = references.shape[0]
+        total_costs = np.empty(batch_size, dtype=np.float64)
+        path_lengths = np.empty(batch_size, dtype=np.int32)
+        for batch_index in prange(batch_size):
+            total_cost, path_length = _dtw_numba_feature_pair(
+                query, references[batch_index]
+            )
+            total_costs[batch_index] = total_cost
+            path_lengths[batch_index] = path_length
+        return total_costs, path_lengths
+
 
 
 def _make_dtw_result(total_cost, path_length, predecessors=None):
@@ -335,3 +421,48 @@ def ordinary_dtw(
         path.reverse()
         result["alignment_path"] = path
     return result
+
+
+def batched_ordinary_dtw(query_features, reference_features, backend="auto"):
+    """Compare one query sequence with several reference sequences.
+
+    ``reference_features`` must have shape ``(batch, bins, frames)``. The
+    returned list has one ordinary-DTW result per reference sequence. With
+    Numba available, the independent DTW recurrences run in parallel; the
+    result and tie rule are the same as repeated calls to ``ordinary_dtw``.
+    This function does not return alignment paths because retrieval only needs
+    the score and path length.
+    """
+    query = _check_feature_matrix(query_features, "query_features")
+    references = np.asarray(reference_features, dtype=np.float32)
+    if references.ndim == 2:
+        references = references[None, :, :]
+    if references.ndim != 3 or references.shape[0] == 0:
+        raise ValueError(
+            "reference_features must contain one or more two-dimensional matrices"
+        )
+    if references.shape[1] != query.shape[0]:
+        raise ValueError("query and reference must have the same number of bins")
+    if references.shape[2] == 0:
+        raise ValueError("reference_features must contain at least one frame")
+    if not np.isfinite(references).all():
+        raise ValueError("reference_features contains non-finite values")
+    if backend not in {"auto", "numba", "python"}:
+        raise ValueError("backend must be auto, numba, or python")
+    if backend == "numba" and not NUMBA_AVAILABLE:
+        raise ImportError("Numba is not installed")
+
+    use_numba = NUMBA_AVAILABLE and backend in {"auto", "numba"}
+    if use_numba:
+        total_costs, path_lengths = _dtw_numba_feature_batch(query, references)
+    else:
+        results = [
+            ordinary_dtw(query, reference, backend="python")
+            for reference in references
+        ]
+        return results
+
+    return [
+        _make_dtw_result(total_cost, path_length)
+        for total_cost, path_length in zip(total_costs, path_lengths)
+    ]

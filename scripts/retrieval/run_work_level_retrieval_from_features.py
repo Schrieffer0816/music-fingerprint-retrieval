@@ -14,7 +14,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.aggregation import OUTPUT_FIELDS, aggregate_query_matches
-from src.dtw import ordinary_dtw
+from src.dtw import batched_ordinary_dtw
+from src.features import feature_storage_key
 
 
 DEFAULT_FEATURE_INDEX = Path(
@@ -23,6 +24,7 @@ DEFAULT_FEATURE_INDEX = Path(
 DEFAULT_FEATURE_ROOT = Path("data/features/musicnet_small_v1")
 DEFAULT_OUTPUT = Path("results/runs/work_dtw_baseline_v1.csv")
 DEFAULT_QUERY_SPLITS = "development,validation,test,ood_test"
+DEFAULT_REFERENCE_BATCH_SIZE = 64
 
 INDEX_FIELDS = [
     "segment_id",
@@ -50,19 +52,20 @@ def check_index_rows(rows):
 
 def load_feature(row, feature_root, feature_name):
     """Load one CQT or Chroma matrix from a segment feature file."""
+    stored_feature_name = feature_storage_key(feature_name)
     feature_path = feature_root / Path(row["feature_relpath"])
     if not feature_path.is_file():
         raise FileNotFoundError(str(feature_path))
 
     with np.load(feature_path, allow_pickle=False) as data:
-        if feature_name not in data:
+        if stored_feature_name not in data:
             raise ValueError(
                 "Feature file does not contain "
-                + feature_name
+                + stored_feature_name
                 + ": "
                 + str(feature_path)
             )
-        matrix = np.asarray(data[feature_name], dtype=np.float32)
+        matrix = np.asarray(data[stored_feature_name], dtype=np.float32)
     if matrix.ndim != 2 or matrix.shape[1] == 0:
         raise ValueError("Invalid feature matrix: " + str(feature_path))
     if not np.isfinite(matrix).all():
@@ -105,6 +108,29 @@ def group_by_query_track(rows):
     return groups
 
 
+def append_batched_matches(
+    all_match_rows,
+    query_row,
+    query_features,
+    reference_rows,
+    reference_features,
+    feature_name,
+    reference_batch_size,
+):
+    """Append DTW matches in bounded reference batches."""
+    for start in range(0, len(reference_rows), reference_batch_size):
+        batch_rows = reference_rows[start : start + reference_batch_size]
+        batch_features = np.stack(
+            [reference_features[row["segment_id"]] for row in batch_rows],
+            axis=0,
+        )
+        batch_results = batched_ordinary_dtw(query_features, batch_features)
+        for reference_row, result in zip(batch_rows, batch_results):
+            all_match_rows.append(
+                make_match_row(query_row, reference_row, result, feature_name)
+            )
+
+
 def retrieve_work_level(
     rows,
     feature_root,
@@ -113,6 +139,7 @@ def retrieve_work_level(
     top_k,
     max_query_segments=None,
     max_reference_segments=None,
+    reference_batch_size=DEFAULT_REFERENCE_BATCH_SIZE,
 ):
     """Return work-level Top-K results for each selected query track."""
     reference_rows = [row for row in rows if row["split"] == "reference"]
@@ -137,14 +164,15 @@ def retrieve_work_level(
         started = time.perf_counter()
         for query_row in query_track_rows:
             query_features = load_feature(query_row, feature_root, feature_name)
-            for reference_row in reference_rows:
-                result = ordinary_dtw(
-                    query_features,
-                    reference_features[reference_row["segment_id"]],
-                )
-                all_match_rows.append(
-                    make_match_row(query_row, reference_row, result, feature_name)
-                )
+            append_batched_matches(
+                all_match_rows,
+                query_row,
+                query_features,
+                reference_rows,
+                reference_features,
+                feature_name,
+                reference_batch_size,
+            )
         elapsed = time.perf_counter() - started
         output_rows.extend(
             aggregate_query_matches(
@@ -189,6 +217,12 @@ def main():
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--max-query-segments", type=int, default=None)
     parser.add_argument("--max-reference-segments", type=int, default=None)
+    parser.add_argument(
+        "--reference-batch-size",
+        type=int,
+        default=DEFAULT_REFERENCE_BATCH_SIZE,
+        help="Number of reference segments processed by one parallel DTW batch.",
+    )
     args = parser.parse_args()
 
     if not args.feature_index.is_file():
@@ -201,6 +235,8 @@ def main():
         raise ValueError("max-query-segments must be positive")
     if args.max_reference_segments is not None and args.max_reference_segments <= 0:
         raise ValueError("max-reference-segments must be positive")
+    if args.reference_batch_size <= 0:
+        raise ValueError("reference-batch-size must be positive")
 
     rows = read_csv(args.feature_index)
     check_index_rows(rows)
@@ -212,6 +248,7 @@ def main():
         args.top_k,
         args.max_query_segments,
         args.max_reference_segments,
+        args.reference_batch_size,
     )
     write_csv(args.output, output_rows)
     print("Result rows:", len(output_rows))
