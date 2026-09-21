@@ -56,6 +56,34 @@ def frame_cosine_distance(query_features, reference_features):
     return np.asarray(1.0 - similarity, dtype=np.float32)
 
 
+def mean_frame_cosine_distance(query_features, reference_features):
+    """Return the mean cosine distance for corresponding frames.
+
+    Unlike ordinary DTW, this baseline does not warp time. The two feature
+    sequences must have the same number of frames; frame ``i`` in the query
+    is compared directly with frame ``i`` in the reference. The result is the
+    average of those frame-level cosine distances.
+    """
+    query = _check_feature_matrix(query_features, "query_features")
+    reference = _check_feature_matrix(reference_features, "reference_features")
+    if query.shape[0] != reference.shape[0]:
+        raise ValueError("query and reference must have the same number of bins")
+    if query.shape[1] != reference.shape[1]:
+        raise ValueError(
+            "query and reference must have the same number of frames"
+        )
+
+    query_norm = np.linalg.norm(query, axis=0)
+    reference_norm = np.linalg.norm(reference, axis=0)
+    denominator = query_norm * reference_norm
+    dot_products = np.sum(query * reference, axis=0)
+    similarity = np.zeros_like(dot_products, dtype=np.float32)
+    np.divide(dot_products, denominator, out=similarity, where=denominator != 0)
+
+    both_zero = (query_norm == 0) & (reference_norm == 0)
+    similarity[both_zero] = 1.0
+    similarity = np.clip(similarity, -1.0, 1.0)
+    return float(np.mean(1.0 - similarity))
 
 
 if NUMBA_AVAILABLE:
@@ -257,6 +285,42 @@ if NUMBA_AVAILABLE:
             path_lengths[batch_index] = path_length
         return total_costs, path_lengths
 
+    @njit(parallel=True, cache=True)
+    def _mean_cosine_numba_feature_batch(query, references):
+        """Compare corresponding frames for a batch of references."""
+        batch_size, reference_bins, reference_frames = references.shape
+        query_frames = query.shape[1]
+        scores = np.empty(batch_size, dtype=np.float64)
+        for batch_index in prange(batch_size):
+            total_distance = 0.0
+            for frame_index in range(reference_frames):
+                query_norm = 0.0
+                reference_norm = 0.0
+                dot_product = 0.0
+                for bin_index in range(reference_bins):
+                    query_value = float(query[bin_index, frame_index])
+                    reference_value = float(
+                        references[batch_index, bin_index, frame_index]
+                    )
+                    query_norm += query_value * query_value
+                    reference_norm += reference_value * reference_value
+                    dot_product += query_value * reference_value
+                query_norm = np.sqrt(query_norm)
+                reference_norm = np.sqrt(reference_norm)
+                denominator = query_norm * reference_norm
+                if denominator == 0.0:
+                    similarity = 1.0 if (
+                        query_norm == 0.0 and reference_norm == 0.0
+                    ) else 0.0
+                else:
+                    similarity = dot_product / denominator
+                    if similarity < -1.0:
+                        similarity = -1.0
+                    elif similarity > 1.0:
+                        similarity = 1.0
+                total_distance += 1.0 - similarity
+            scores[batch_index] = total_distance / query_frames
+        return scores
 
 
 def _make_dtw_result(total_cost, path_length, predecessors=None):
@@ -465,4 +529,50 @@ def batched_ordinary_dtw(query_features, reference_features, backend="auto"):
     return [
         _make_dtw_result(total_cost, path_length)
         for total_cost, path_length in zip(total_costs, path_lengths)
+    ]
+
+
+def batched_mean_frame_cosine_distance(
+    query_features, reference_features, backend="auto"
+):
+    """Compare corresponding frames with mean cosine distance.
+
+    ``reference_features`` must have shape ``(batch, bins, frames)``. The
+    returned list uses the same score fields as ordinary DTW so the existing
+    work-level aggregation can be reused. ``dtw_score`` contains the mean
+    cosine distance and ``path_length`` is the number of directly compared
+    frame pairs; no alignment path is computed.
+    """
+    query = _check_feature_matrix(query_features, "query_features")
+    references = np.asarray(reference_features, dtype=np.float32)
+    if references.ndim == 2:
+        references = references[None, :, :]
+    if references.ndim != 3 or references.shape[0] == 0:
+        raise ValueError(
+            "reference_features must contain one or more two-dimensional matrices"
+        )
+    if references.shape[1] != query.shape[0]:
+        raise ValueError("query and reference must have the same number of bins")
+    if references.shape[2] != query.shape[1]:
+        raise ValueError("query and reference must have the same number of frames")
+    if not np.isfinite(references).all():
+        raise ValueError("reference_features contains non-finite values")
+    if backend not in {"auto", "numba", "python"}:
+        raise ValueError("backend must be auto, numba, or python")
+    if backend == "numba" and not NUMBA_AVAILABLE:
+        raise ImportError("Numba is not installed")
+
+    use_numba = NUMBA_AVAILABLE and backend in {"auto", "numba"}
+    if use_numba:
+        scores = _mean_cosine_numba_feature_batch(query, references)
+    else:
+        scores = np.asarray(
+            [mean_frame_cosine_distance(query, reference) for reference in references],
+            dtype=np.float64,
+        )
+
+    frame_count = query.shape[1]
+    return [
+        _make_dtw_result(score * frame_count, frame_count)
+        for score in scores
     ]

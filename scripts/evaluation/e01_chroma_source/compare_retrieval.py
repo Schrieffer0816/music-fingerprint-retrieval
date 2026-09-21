@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from numba import get_num_threads, set_num_threads
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.retrieval.run_work_level_retrieval_from_features import (

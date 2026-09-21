@@ -6,7 +6,7 @@ pipelines on exactly the same audio segments.
 Run it from the project root:
 
 ```bash
-python scripts/evaluation/benchmark_feature_extraction.py \
+python scripts/evaluation/e01_chroma_source/benchmark_extraction.py \
   --output-dir results/runs/e1_feature_extraction_timing_v1
 ```
 

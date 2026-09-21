@@ -3,7 +3,7 @@
 Run from the project root:
 
 ```bash
-python scripts/evaluation/compare_chroma_sources.py
+python scripts/evaluation/e01_chroma_source/compare_retrieval.py
 ```
 
 The comparison uses the medium dataset: 80 reference tracks and 26 alternate
@@ -41,7 +41,7 @@ correct work appears in the first K results.
 For an initial check:
 
 ```bash
-python scripts/evaluation/compare_chroma_sources.py \
+python scripts/evaluation/e01_chroma_source/compare_retrieval.py \
   --max-query-tracks 1 --max-segments-per-query 1 \
   --output-dir results/runs/chroma_source_comparison_check_v1
 ```
