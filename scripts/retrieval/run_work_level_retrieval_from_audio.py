@@ -16,8 +16,8 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.aggregation import OUTPUT_FIELDS, aggregate_query_matches
 from src.audio_io import load_mono_audio, split_full_segments
 from src.coarse_screening import rank_query_work_candidates, summarize_chroma
-from src.dtw import ordinary_dtw
-from src.features import extract_cqt_and_chroma
+from src.dtw import batched_ordinary_dtw
+from src.features import extract_cqt_and_chroma, feature_storage_key
 
 
 DEFAULT_FEATURE_INDEX = Path(
@@ -28,6 +28,7 @@ DEFAULT_OUTPUT = Path("results/runs/audio_query_work_coarse_dtw_v1.csv")
 DEFAULT_SAMPLE_RATE = 22050
 DEFAULT_SEGMENT_SECONDS = 10.0
 DEFAULT_COARSE_TOP_K = 10
+DEFAULT_REFERENCE_BATCH_SIZE = 64
 
 INDEX_FIELDS = [
     "segment_id",
@@ -64,7 +65,7 @@ def check_index_rows(rows):
 
 def load_feature(row, feature_root, feature_name):
     """Load one cached CQT or Chroma matrix."""
-    stored_feature_name = "cqt_db" if feature_name == "cqt" else feature_name
+    stored_feature_name = feature_storage_key(feature_name)
     feature_path = feature_root / Path(row["feature_relpath"])
     if not feature_path.is_file():
         raise FileNotFoundError(str(feature_path))
@@ -130,6 +131,29 @@ def choose_feature(cqt, chroma, feature_name):
     return chroma
 
 
+def append_batched_matches(
+    all_match_rows,
+    query_row,
+    query_feature,
+    reference_rows,
+    reference_features,
+    feature_name,
+    reference_batch_size,
+):
+    """Append DTW matches in bounded reference batches."""
+    for start in range(0, len(reference_rows), reference_batch_size):
+        batch_rows = reference_rows[start : start + reference_batch_size]
+        batch_features = np.stack(
+            [reference_features[row["segment_id"]] for row in batch_rows],
+            axis=0,
+        )
+        batch_results = batched_ordinary_dtw(query_feature, batch_features)
+        for reference_row, result in zip(batch_rows, batch_results):
+            all_match_rows.append(
+                make_match_row(query_row, reference_row, result, feature_name)
+            )
+
+
 def select_coarse_reference_rows(reference_rows, coarse_rows, coarse_top_k):
     """Keep all reference segments belonging to the selected works.
 
@@ -160,6 +184,7 @@ def retrieve_audio_query(
     max_query_segments=None,
     max_reference_segments=None,
     coarse_top_k=DEFAULT_COARSE_TOP_K,
+    reference_batch_size=DEFAULT_REFERENCE_BATCH_SIZE,
 ):
     """Return work-level results for one audio file.
 
@@ -168,6 +193,8 @@ def retrieve_audio_query(
     """
     if coarse_top_k < 0:
         raise ValueError("coarse_top_k must be zero or positive")
+    if reference_batch_size <= 0:
+        raise ValueError("reference_batch_size must be positive")
 
     samples, actual_sample_rate = load_mono_audio(query_audio, sample_rate)
     segments = split_full_segments(samples, actual_sample_rate, segment_seconds)
@@ -238,14 +265,15 @@ def retrieve_audio_query(
     dtw_started = time.perf_counter()
     for query_row in query_rows:
         query_feature = query_features[query_row["segment_id"]]
-        for reference_row in dtw_reference_rows:
-            result = ordinary_dtw(
-                query_feature,
-                reference_features[reference_row["segment_id"]],
-            )
-            all_match_rows.append(
-                make_match_row(query_row, reference_row, result, feature_name)
-            )
+        append_batched_matches(
+            all_match_rows,
+            query_row,
+            query_feature,
+            dtw_reference_rows,
+            reference_features,
+            feature_name,
+            reference_batch_size,
+        )
     dtw_elapsed = time.perf_counter() - dtw_started
     total_elapsed = time.perf_counter() - total_started
     output_rows = aggregate_query_matches(
@@ -318,6 +346,12 @@ def main():
     )
     parser.add_argument("--max-query-segments", type=int, default=None)
     parser.add_argument("--max-reference-segments", type=int, default=None)
+    parser.add_argument(
+        "--reference-batch-size",
+        type=int,
+        default=DEFAULT_REFERENCE_BATCH_SIZE,
+        help="Number of reference segments processed by one parallel DTW batch.",
+    )
     args = parser.parse_args()
 
     if not args.query_audio.is_file():
@@ -338,6 +372,8 @@ def main():
         raise ValueError("max-query-segments must be positive")
     if args.max_reference_segments is not None and args.max_reference_segments <= 0:
         raise ValueError("max-reference-segments must be positive")
+    if args.reference_batch_size <= 0:
+        raise ValueError("reference-batch-size must be positive")
 
     rows = read_csv(args.feature_index)
     check_index_rows(rows)
@@ -352,6 +388,7 @@ def main():
         args.max_query_segments,
         args.max_reference_segments,
         args.coarse_top_k,
+        args.reference_batch_size,
     )
     write_csv(args.output, output_rows)
     print("Query audio:", args.query_audio)

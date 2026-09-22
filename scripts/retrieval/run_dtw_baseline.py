@@ -15,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.dtw import ordinary_dtw
+from src.features import feature_storage_key
 
 
 DEFAULT_FEATURE_INDEX = Path(
@@ -68,19 +69,20 @@ def check_index_rows(rows):
 
 def load_feature(row, feature_root, feature_name):
     """Load one CQT or Chroma matrix from a segment feature file."""
+    stored_feature_name = feature_storage_key(feature_name)
     feature_path = feature_root / Path(row["feature_relpath"])
     if not feature_path.is_file():
         raise FileNotFoundError(str(feature_path))
 
     with np.load(feature_path, allow_pickle=False) as data:
-        if feature_name not in data:
+        if stored_feature_name not in data:
             raise ValueError(
                 "Feature file does not contain "
                 + feature_name
                 + ": "
                 + str(feature_path)
             )
-        matrix = np.asarray(data[feature_name], dtype=np.float32)
+        matrix = np.asarray(data[stored_feature_name], dtype=np.float32)
     if matrix.ndim != 2 or matrix.shape[1] == 0:
         raise ValueError("Invalid feature matrix: " + str(feature_path))
     if not np.isfinite(matrix).all():
