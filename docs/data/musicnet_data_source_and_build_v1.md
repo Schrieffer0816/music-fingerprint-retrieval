@@ -99,9 +99,11 @@ python scripts/preprocessing/prepare_segments.py \
 ```
 
 Then run `scripts/preprocessing/extract_features.py`. It supports CQT or STFT
-representations and saves NPZ feature files plus a CSV index. Audio, segment
-manifests, feature caches, and run results are local outputs and are not
-distributed with the repository.
+representations and saves NPZ feature files plus a CSV index. CQT output keeps
+both CQT and Chroma; STFT output keeps only the final Chroma by default. The
+full STFT can be kept only with the explicit `--store-spectral` option. Audio,
+segment manifests, feature caches, and run results are local outputs and are
+not distributed with the repository.
 
 ## 6. Files and scripts
 
