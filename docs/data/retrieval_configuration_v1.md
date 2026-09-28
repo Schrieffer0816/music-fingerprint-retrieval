@@ -63,4 +63,6 @@ The E2 DTW result reuses the source-comparison baseline (59.9 seconds). The repe
 
 `configs/retrieval_v1.sha256` records hashes of the manifest, feature index, source summaries, preset, and both retrieval entry points. The configuration was prepared on top of Git commit `d4323466c7e5d26244fa85b3ec4224eec714b6bf`. Raw audio and large feature arrays remain local.
 
-Next, prepare separate same-work and out-of-library validation recordings for the intended demonstration library. Fix that library, calculate ROC/AUC, choose a threshold using a stated false-accept target, and then evaluate independent recordings. No threshold, ROC/AUC result, or independent-test claim is established by this configuration choice.
+The threshold experiment will use all 304 reference tracks in `data/manifests/musicnet_reference_full_v1.csv`. The 26 alternative MusicNet recordings are query candidates, not reference tracks. Prepare a run configuration for the 304-track library and check its coarse-screening recall before choosing a threshold; the preset above uses 80 tracks.
+
+Next, prepare separate same-work and out-of-library validation recordings for the fixed 304-track library. Calculate ROC/AUC, choose a threshold using a stated false-accept target, and then evaluate independent recordings. No threshold, ROC/AUC result, or independent-test claim is established by the 80-track configuration choice.
