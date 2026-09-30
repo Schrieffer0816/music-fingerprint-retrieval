@@ -1,6 +1,6 @@
-# Retrieval configuration v1
+# Retrieval configuration v1: 80-track baseline
 
-The selected configuration uses CQT-derived Chroma, hop length 512, ordinary DTW, and 50 candidate works. This is a conservative choice supported by a completed combined experiment. It is not the fastest setting or a proven best setting for every instrument.
+This document records the configuration selected on the 80-track reference library. It uses CQT-derived Chroma, hop length 512, ordinary DTW, and 50 candidate works. It is a historical baseline for the later full-library validation, not a proven best setting for every instrument.
 
 ## Fixed settings
 
@@ -50,7 +50,7 @@ bash configs/retrieval_v1.sh "path/to/query.wav" "results/runs/query_selected_v1
 
 The preset uses the existing local medium feature cache and the whole query recording. It overwrites the named result file if it already exists. It returns rankings, not an accepted/rejected same-work decision. Changing the reference library or feature settings requires a new version and validation before applying a threshold.
 
-## Records and next step
+## Records and later validation
 
 Source results:
 
@@ -61,8 +61,6 @@ Source results:
 
 The E2 DTW result reuses the source-comparison baseline (59.9 seconds). The repeated hop512 run in the resolution experiment gave identical ranking metrics and 62.1 seconds. This is timing variation, not a different retrieval setting.
 
-`configs/retrieval_v1.sha256` records hashes of the manifest, feature index, source summaries, preset, and both retrieval entry points. The configuration was prepared on top of Git commit `d4323466c7e5d26244fa85b3ec4224eec714b6bf`. Raw audio and large feature arrays remain local.
+`configs/retrieval_v1.sha256` records hashes of the manifest, feature index, source summaries, preset, and both retrieval entry points at the time this configuration was prepared. It was based on Git commit `d4323466c7e5d26244fa85b3ec4224eec714b6bf`; later code changes can have different hashes. Raw audio and large feature arrays remain local.
 
-The threshold experiment will use all 304 reference tracks in `data/manifests/musicnet_reference_full_v1.csv`. The 26 alternative MusicNet recordings are query candidates, not reference tracks. Prepare a run configuration for the 304-track library and check its coarse-screening recall before choosing a threshold; the preset above uses 80 tracks.
-
-Next, prepare separate same-work and out-of-library validation recordings for the fixed 304-track library. Calculate ROC/AUC, choose a threshold using a stated false-accept target, and then evaluate independent recordings. No threshold, ROC/AUC result, or independent-test claim is established by the 80-track configuration choice.
+Later work used all 304 reference tracks in `data/manifests/musicnet_reference_full_v1.csv`. The 26 alternative MusicNet recordings remained query candidates.

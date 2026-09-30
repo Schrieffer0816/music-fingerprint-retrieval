@@ -124,6 +124,11 @@ def main():
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--sample-rate", type=int, default=22050)
     parser.add_argument("--segment-seconds", type=float, default=10.0)
+    parser.add_argument(
+        "--split-override",
+        choices=["reference"],
+        help="Mark every input track as a reference without changing its source manifest.",
+    )
     args = parser.parse_args()
 
     if not args.manifest.is_file():
@@ -134,6 +139,11 @@ def main():
     manifest_rows = read_manifest(args.manifest)
     if not manifest_rows:
         raise ValueError("The input manifest is empty: " + str(args.manifest))
+    if args.split_override:
+        manifest_rows = [
+            {**row, "split": args.split_override, "dataset_role": args.split_override}
+            for row in manifest_rows
+        ]
 
     segment_rows = build_segment_manifest(
         manifest_rows,

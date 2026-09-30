@@ -65,6 +65,7 @@ Desktop.ini
 
 # Local development notes and working documents; never commit
 /docs/local/
+/scripts/review/
 
 # Local test artifacts
 /tests/

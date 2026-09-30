@@ -185,6 +185,8 @@ def retrieve_audio_query(
     max_reference_segments=None,
     coarse_top_k=DEFAULT_COARSE_TOP_K,
     reference_batch_size=DEFAULT_REFERENCE_BATCH_SIZE,
+    cached_reference_features=None,
+    cached_reference_chroma_summaries=None,
 ):
     """Return work-level results for one audio file.
 
@@ -216,20 +218,23 @@ def retrieve_audio_query(
         actual_sample_rate,
         segment_seconds,
     )
-    reference_features = {}
-    reference_chroma_summaries = {}
-    for row in reference_rows:
-        reference_feature = load_feature(row, feature_root, feature_name)
-        reference_features[row["segment_id"]] = reference_feature
-        if coarse_top_k > 0:
+    reference_features = cached_reference_features
+    if reference_features is None:
+        reference_features = {
+            row["segment_id"]: load_feature(row, feature_root, feature_name)
+            for row in reference_rows
+        }
+    reference_chroma_summaries = cached_reference_chroma_summaries
+    if coarse_top_k > 0 and reference_chroma_summaries is None:
+        reference_chroma_summaries = {}
+        for row in reference_rows:
+            reference_feature = reference_features[row["segment_id"]]
             chroma = (
                 reference_feature
                 if feature_name == "chroma"
                 else load_feature(row, feature_root, "chroma")
             )
-            reference_chroma_summaries[row["segment_id"]] = summarize_chroma(
-                chroma
-            )
+            reference_chroma_summaries[row["segment_id"]] = summarize_chroma(chroma)
 
     total_started = time.perf_counter()
     query_features = {}

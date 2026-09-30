@@ -1,6 +1,6 @@
 # Cross-Instrument Music Fingerprint Retrieval System
 
-This project explores cross-instrument music retrieval using classical music information retrieval methods. Its goal is to compare a performance excerpt with a reference recording library and return the closest musical works with a match decision. The initial case study uses Beethoven's *Moonlight Sonata*, with piano recordings as the reference library and a cross-instrument performance audio as the query.
+This project explores cross-instrument music retrieval using classical music information retrieval methods. Its goal is to compare a performance excerpt with a reference recording library and return the closest musical works with a match decision. The initial case study uses Pachelbel's *Canon in D major*, with piano recordings as the reference library and a cross-instrument performance audio as the query.
 
 ## Motivation
 
@@ -22,13 +22,13 @@ Ranking answers which work in the library is closest; a separate verification st
 
 ## Approach
 
-The planned pipeline uses the constant-Q transform (CQT) and Chroma features to represent pitch-related information, screens reference candidates, and compares audio segments using standard dynamic time warping (DTW). Segment matches are then combined into a work-level ranking.
+The first retrieval baseline uses constant-Q transform (CQT) features, Chroma, and dynamic time warping (DTW) to compare 10-second segments and rank works. Full-recording subsequence DTW and Delta Chroma, which describes how Chroma changes over time, are also being tested for longer queries.
 
 Comparison experiments will examine the contribution and limitations of these methods, including their ability to handle differences in instrument, tempo, and performance.
 
 ## Data
 
-The planned data setup combines a MusicNet reference library with external recordings of cross-instrument arrangements of the same works as queries. MusicNet provides piano references for the initial case study, while the library also includes other instrumental ensembles. External recordings will broaden evaluation coverage.
+MusicNet provides the reference recordings. MAESTRO piano and GAPS guitar recordings provide evaluation queries, including same-work and out-of-library examples. The reference library includes piano and other instrumental ensembles.
 
 The repository does not distribute original dataset audio. Source recordings must be used under their respective licenses.
 
@@ -45,7 +45,7 @@ music-fingerprint-retrieval/
 │   ├── data/             # Dataset selection and frozen manifests
 │   ├── preprocessing/    # Audio segmentation and feature extraction
 │   ├── retrieval/        # Segment and work-level retrieval
-│   └── evaluation/       # Coarse-screening evaluation
+│   └── evaluation/       # Retrieval experiments and evaluation
 ├── notebooks/            # Feature exploration and ablation experiments
 ├── app/                  # Demo interface
 ├── data/                 # Data manifests, local audio, and features

@@ -6,3 +6,5 @@ numba
 pandas
 matplotlib
 ipykernel
+psutil
+pytest
