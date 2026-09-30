@@ -32,6 +32,12 @@ MusicNet provides the reference recordings. MAESTRO piano and GAPS guitar record
 
 The repository does not distribute original dataset audio. Source recordings must be used under their respective licenses.
 
+## Local Demo
+
+Install the project dependencies with `python -m pip install -r requirements.txt`, then run `python app/demo.py` and open `http://127.0.0.1:7860`. The demo needs the local MusicNet recordings and the precomputed full-reference features.
+
+Upload audio that is at least 5 seconds long. The page shows the five closest reference recordings, each estimated matching interval, and players for the query and five reference excerpts. Longer audio can take more time to search. The page does not decide whether the recordings are the same work; results outside the tested 30-second query length need extra checking.
+
 ## Directory Layout
 
 ```text

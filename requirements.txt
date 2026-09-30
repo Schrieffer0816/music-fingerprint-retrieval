@@ -8,3 +8,4 @@ matplotlib
 ipykernel
 psutil
 pytest
+gradio>=6,<7
