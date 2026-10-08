@@ -18,13 +18,15 @@ The intended outputs are:
 - A match decision that allows uncertain or unmatched results.
 - Feature visualizations and a demonstration interface to present the retrieval process.
 
-Ranking answers which work in the library is closest; a separate verification step assesses whether the evidence supports a same-work match. These are design goals, with effectiveness to be established experimentally.
+Ranking answers which work in the library is closest; a distance threshold gives a provisional match decision. Retrieval rankings and threshold decisions have been evaluated separately on validation and independent test queries.
 
 ## Approach
 
-The first retrieval baseline uses constant-Q transform (CQT) features, Chroma, and dynamic time warping (DTW) to compare 10-second segments and rank works. Full-recording subsequence DTW and Delta Chroma, which describes how Chroma changes over time, are also being tested for longer queries.
+The first retrieval baseline used constant-Q transform (CQT) features, Chroma, and ordinary dynamic time warping (DTW) to compare 10-second segments and rank works. It remains available as a baseline for comparison.
 
-Comparison experiments will examine the contribution and limitations of these methods, including their ability to handle differences in instrument, tempo, and performance.
+The demo calculates Chroma from CQT, then uses Delta Chroma to describe how the pitch-class features change over time. Subsequence DTW searches each full reference recording for a matching interval. Reference features are cached, and Numba rolling DTW with parallel reference scoring reduces computation time and memory use. The demo searches the full reference library.
+
+Completed comparison experiments examined Chroma sources, alignment methods, feature types and frame rates, and coarse screening. Later validation and independent tests evaluated the full-recording method and its acceptance threshold. The results support piano matching more strongly than guitar-to-reference matching; reliable cross-instrument identification still has limitations.
 
 ## Data
 
@@ -34,9 +36,9 @@ The repository does not distribute original dataset audio. Source recordings mus
 
 ## Local Demo
 
-Install the project dependencies with `python -m pip install -r requirements.txt`, then run `python app/demo.py` and open `http://127.0.0.1:7860`. The demo needs the local MusicNet recordings and the precomputed full-reference features.
+Install the project dependencies with `python -m pip install -r requirements.txt`, then run `python app/demo.py` and open `http://127.0.0.1:7860`. The demo needs the local MusicNet and Canon recordings and the precomputed full-reference features.
 
-Upload audio that is at least 5 seconds long. The page shows the five closest reference recordings, each estimated matching interval, and players for the query and five reference excerpts. Longer audio can take more time to search. The page does not decide whether the recordings are the same work; results outside the tested 30-second query length need extra checking.
+Upload audio that is at least 5 seconds long. By default, the page searches 305 reference recordings: 304 MusicNet recordings and one Canon piano recording. It shows the five closest references, each estimated matching interval, and players for the query and five reference excerpts. For 30-second queries in this library, it also shows a provisional Top-1 decision using a distance threshold of 0.265. This decision is not proof that two recordings are the same work. Other query lengths show rankings without a threshold decision. Longer audio can take more time to search.
 
 ## Directory Layout
 

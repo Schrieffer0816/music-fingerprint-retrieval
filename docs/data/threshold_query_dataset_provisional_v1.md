@@ -8,10 +8,10 @@ The tracked source-selection file is `data/manifests/threshold_query_candidates_
 
 Each split has 20 in-library movement units and 30 out-of-library candidate works. Each unit supplies two non-overlapping 30-second clips. Where a reviewed movement interval was available, clips were selected inside it. Other clips were selected within the full recording and remain flagged for boundary review. The two positions were placed toward the earlier and later parts of the usable range, with a small boundary guard. A one-second energy check could shift a position nearby to avoid long low-energy spans; it did not verify the musical identity. The exact chosen seconds are stored in the CSV, so they do not need to be guessed again. Positive target IDs must exist in the 304-track MusicNet reference list. Source recordings and named composition groups do not cross between the two query splits. The same MusicNet reference library is shared by both splits, as required for retrieval.
 
-| Split | In-library queries | Out-of-library queries | Total |
-| --- | ---: | ---: | ---: |
-| Validation | 40 (32 MAESTRO, 8 GAPS) | 60 (48 MAESTRO, 12 GAPS) | 100 |
-| Independent test | 40 (32 MAESTRO, 8 GAPS) | 60 (48 MAESTRO, 12 GAPS) | 100 |
+| Split            |      In-library queries |   Out-of-library queries | Total |
+| ---------------- | ----------------------: | -----------------------: | ----: |
+| Validation       | 40 (32 MAESTRO, 8 GAPS) | 60 (48 MAESTRO, 12 GAPS) |   100 |
+| Independent test | 40 (32 MAESTRO, 8 GAPS) | 60 (48 MAESTRO, 12 GAPS) |   100 |
 
 Each candidate supplies two non-overlapping clips. Clips from the same recording are related samples, not two independent performances. Validation and test share no source recording or named composition group. Six reserve clips are not part of either frozen split.
 
@@ -23,10 +23,10 @@ Choose a threshold with validation queries only. Do not inspect test outcomes or
 
 To check or rebuild the manifests, put the original MAESTRO and GAPS WAV files at the relative paths in the source-selection file, then run `python scripts/data/freeze_threshold_queries.py --output-dir <new-directory>`. Existing query WAV files are checked but never overwritten. If those clips are missing, add `--write-missing-audio` to recreate them from the recorded intervals as mono 22,050 Hz PCM WAV files. The script refuses to overwrite existing output CSV files. Compare the new file hashes with the v1 hashes below; different source-audio versions may produce different query hashes. The original datasets themselves are not distributed in this repository.
 
-SHA-256 of the tracked source-selection file: `9d7afd28eb85f180b3f2cb88a244bb58e4377ec8b1111da46bb7f6d5401a706a`.
+SHA-256 of the tracked source-selection file: `dcd77f0bda846fe6507bb0e2fd3983f036154ba639a5912d1e9373cf6621722b`.
 
 SHA-256 of the 304-track reference list: `0b71f4d6ee798c37e9d740b10b4aff7e9e6482f28e254170fc784e0d3da9ae48`.
 
-SHA-256 of validation CSV: `29ce2a00ab0195298712e6e1aea9113fb68f942a6b3c54816971eb129065cdeb`.
+SHA-256 of validation CSV: `a1fef6a6d6a3238b3ec00b549d91a26894760e6f9b162ffed91f20ab499f9df2`.
 
 SHA-256 of test CSV: `6fba7067fabe4293f5e0d2f914851ff3daebce077e44e6e42cde6e619b467d04`.
