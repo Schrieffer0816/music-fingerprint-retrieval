@@ -1,6 +1,6 @@
 # Cross-Instrument Music Fingerprint Retrieval System
 
-This project explores cross-instrument music retrieval using classical music information retrieval methods. Its goal is to compare a performance excerpt with a reference recording library and return the closest musical works with a match decision. The initial case study uses Pachelbel's *Canon in D major*, with piano recordings as the reference library and a cross-instrument performance audio as the query.
+This project explores cross-instrument music retrieval using classical music information retrieval methods. Its goal is to compare a performance excerpt with a reference recording library and return the closest musical works with a match decision. The initial case study uses Pachelbel's *Canon in D major*, with piano recordings as the reference library and an audio recording played on another instrument as the query.
 
 ## Motivation
 
@@ -38,7 +38,7 @@ The repository does not distribute original dataset audio. Source recordings mus
 
 Install the project dependencies with `python -m pip install -r requirements.txt`, then run `python app/demo.py` and open `http://127.0.0.1:7860`. The demo needs the local MusicNet and Canon recordings and the precomputed full-reference features.
 
-Upload audio that is at least 5 seconds long. By default, the page searches 305 reference recordings: 304 MusicNet recordings and one Canon piano recording. It shows the five closest references, each estimated matching interval, and players for the query and five reference excerpts. For 30-second queries in this library, it also shows a provisional Top-1 decision using a distance threshold of 0.265. This decision is not proof that two recordings are the same work. Other query lengths show rankings without a threshold decision. Longer audio can take more time to search.
+Upload one file of at least 5 seconds: WAV, MP3, FLAC, OGG, or M4A audio, or an MP4 video with an audio track. For video, retrieval uses only the audio. `imageio-ffmpeg` is included in the project requirements to convert these files for retrieval. By default, the page searches 305 reference recordings: 304 MusicNet recordings and one Canon piano recording. It shows the five closest references, each estimated matching interval, and players for the query and five reference excerpts. For 30-second queries in this library, it also shows a provisional Top-1 decision using a distance threshold of 0.265. The threshold was validated only with WAV queries; decisions for other formats are exploratory. Other query lengths show rankings without a threshold decision. The decision is not proof that two recordings are the same work. Longer audio can take more time to search.
 
 ## Directory Layout
 

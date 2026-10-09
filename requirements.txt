@@ -9,3 +9,4 @@ ipykernel
 psutil
 pytest
 gradio>=6,<7
+imageio-ffmpeg==0.6.0
