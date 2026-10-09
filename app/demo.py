@@ -1,22 +1,28 @@
 """Local Gradio demo for full-recording MusicNet retrieval."""
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from html import escape
 import sys
 import tempfile
 from pathlib import Path
+from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import gradio as gr  # noqa: E402
 
+from src.audio_io import load_mono_audio  # noqa: E402
 from src.full_recording_search import (  # noqa: E402
     DEFAULT_INDEX,
     DEFAULT_MANIFEST,
+    MIN_QUERY_SECONDS,
+    SAMPLE_RATE,
+    iter_search_samples_top_k,
     load_reference_index,
     read_matched_audio,
-    search_audio_top_k,
 )
 from src.media_io import (  # noqa: E402
     AUDIO_SUFFIXES,
@@ -32,6 +38,7 @@ QUERY_DURATION_TOLERANCE = 0.05
 CANON_INDEX = DEFAULT_INDEX.with_name("musicnet_canon_demo_full_features_v1.csv")
 CANON_MANIFEST = ROOT / "data/manifests/musicnet_canon_demo_full_v1.csv"
 CANON_AUDIO_ROOT = ROOT / "data/raw"
+SEGMENT_SECONDS = 30
 RESULT_CARD_CSS = """
 .result-card {
     margin-bottom: 12px;
@@ -107,6 +114,33 @@ def format_match(rank, match, show_threshold_marker):
     )
 
 
+def split_query_segments(samples, sample_rate):
+    """Split a query into 30-second parts; keep a tail only if it is at least 5 seconds."""
+    if len(samples) < round(MIN_QUERY_SECONDS * sample_rate):
+        raise ValueError("Please upload at least 5 seconds of audio")
+
+    segment_samples = SEGMENT_SECONDS * sample_rate
+    full_count = len(samples) // segment_samples
+    segments = []
+    for index in range(full_count):
+        start = index * segment_samples
+        end = start + segment_samples
+        segments.append((start / sample_rate, end / sample_rate, samples[start:end]))
+
+    tail_start = full_count * segment_samples
+    if len(samples) - tail_start >= round(MIN_QUERY_SECONDS * sample_rate):
+        segments.append((tail_start / sample_rate, len(samples) / sample_rate, samples[tail_start:]))
+    return segments
+
+
+def format_query_time(seconds):
+    if abs(seconds - round(seconds)) < 0.05:
+        minutes, remaining = divmod(round(seconds), 60)
+        return f"{minutes:02d}:{remaining:02d}"
+    minutes, remaining = divmod(seconds, 60)
+    return f"{int(minutes):02d}:{remaining:04.1f}"
+
+
 def build_demo(reference_rows, workers, threshold_enabled):
     ffmpeg_available = find_ffmpeg() is not None
 
@@ -120,49 +154,117 @@ def build_demo(reference_rows, workers, threshold_enabled):
             return gr.update(value=None, visible=False), gr.update(value=query_file_path, visible=True)
         raise gr.Error("Unsupported file type. Please upload WAV, MP3, FLAC, OGG, M4A, or MP4.")
 
+    def display_segment(segment):
+        clip_audio = gr.update(
+            value=(SAMPLE_RATE, segment["samples"]), visible=True, playback_position=0
+        )
+        if segment["error"]:
+            return [clip_audio, f"### Search failed\n\n{segment['error']}"] + [
+                item for _ in range(5)
+                for item in (None, gr.update(value=None, playback_position=0))
+            ]
+
+        matches = segment["matches"]
+        decision, show_threshold_marker = format_decision(
+            matches, threshold_enabled, query_format_checked=segment["wav_source"]
+        )
+        results = []
+        for rank, match in enumerate(matches, start=1):
+            results.extend([
+                format_match(rank, match, show_threshold_marker),
+                gr.update(value=read_matched_audio(match), playback_position=0),
+            ])
+        return [clip_audio, decision] + results + [None] * (10 - len(results))
+
+    def select_segment(index, segments):
+        if index is None or not segments:
+            return clear_display()
+        return display_segment(segments[int(index)])
+
     def retrieve(query_file_path):
         if not query_file_path:
             raise gr.Error("Please upload one audio file or MP4 video.")
 
+        yield [gr.skip(), gr.skip(), gr.skip(), "Preparing query audio..."] + [gr.skip()] * 12
         try:
             with tempfile.TemporaryDirectory(prefix="music-fingerprint-query-") as temp_dir:
-                query_path, query_format_checked = prepare_query_audio(query_file_path, temp_dir)
-                matches = search_audio_top_k(
-                    query_path, reference_rows, workers=workers, top_k=5
-                )
-                reference_audios = [read_matched_audio(match) for match in matches]
+                query_path, wav_source = prepare_query_audio(query_file_path, temp_dir)
+                samples, sample_rate = load_mono_audio(query_path, SAMPLE_RATE)
+                clips = split_query_segments(samples, sample_rate)
+                total = len(clips)
+                dropped_seconds = len(samples) / sample_rate - clips[-1][1]
+                segments = []
+                pool_context = ProcessPoolExecutor(max_workers=workers) if workers > 1 else nullcontext(None)
+                with pool_context as pool:
+                    for index, (start, end, clip) in enumerate(clips):
+                        yield [gr.skip(), gr.skip(), gr.skip(),
+                               f"Segment {index + 1}/{total}: preparing features..."] + [gr.skip()] * 12
+                        label = (
+                            f"Segment {index + 1}: "
+                            f"{format_query_time(start)}–{format_query_time(end)}"
+                        )
+                        segment = {
+                            "label": label,
+                            "samples": clip,
+                            "wav_source": wav_source,
+                            "matches": [],
+                            "error": None,
+                        }
+                        try:
+                            last_update = monotonic()
+                            for completed, reference_total, matches in iter_search_samples_top_k(
+                                clip, sample_rate, reference_rows, workers=workers,
+                                top_k=min(5, len(reference_rows)), pool=pool,
+                            ):
+                                if matches is not None:
+                                    segment["matches"] = matches
+                                elif completed == reference_total or monotonic() - last_update >= 0.5:
+                                    percent = round(100 * completed / reference_total)
+                                    status = (
+                                        f"Segment {index + 1}/{total}: "
+                                        f"{completed}/{reference_total} references ({percent}%)"
+                                    )
+                                    if completed == reference_total:
+                                        status += " — locating Top-5 excerpts..."
+                                    yield [gr.skip(), gr.skip(), gr.skip(), status] + [gr.skip()] * 12
+                                    last_update = monotonic()
+                        except (ValueError, RuntimeError, OSError) as error:
+                            segment["error"] = str(error)
+                        segments.append(segment)
+
+                        choices = [(item["label"], str(number)) for number, item in enumerate(segments)]
+                        status = f"Completed {index + 1}/{total} segments."
+                        if index + 1 == total:
+                            status = f"Search finished: {total} segment(s)."
+                            if dropped_seconds > 0.05:
+                                status += f" Skipped a {dropped_seconds:.1f}-second tail shorter than 5 seconds."
+                        if index == 0:
+                            selector = gr.update(choices=choices, value="0")
+                            display = display_segment(segment)
+                            show_results = gr.update(visible=True)
+                        else:
+                            selector = gr.update(choices=choices)
+                            display = [gr.skip()] * 12
+                            show_results = gr.skip()
+                        yield [segments.copy(), show_results, selector, status] + display
         except (FileNotFoundError, OSError, ValueError, RuntimeError) as error:
             raise gr.Error(str(error)) from error
 
-        decision, show_threshold_marker = format_decision(
-            matches,
-            threshold_enabled,
-            query_format_checked=query_format_checked,
-        )
-        descriptions = [
-            format_match(rank, match, show_threshold_marker)
-            for rank, match in enumerate(matches, start=1)
-        ]
-        results = [
-            item
-            for description, reference_audio in zip(descriptions, reference_audios)
-            for item in (description, gr.update(value=reference_audio, playback_position=0))
-        ]
-        return [decision] + results + [None] * (10 - len(results))
-
-    def clear_results():
-        return [None] + [
-            item
-            for _ in range(5)
+    def clear_display():
+        return [gr.update(value=None, playback_position=0), None] + [
+            item for _ in range(5)
             for item in (None, gr.update(value=None, playback_position=0))
         ]
+
+    def clear_results():
+        return [[], gr.update(visible=False), gr.update(choices=[], value=None), None] + clear_display()
 
     with gr.Blocks(title="Music Fingerprint Retrieval Demo") as demo:
         gr.Markdown("# Cross-Instrument Music Fingerprint Retrieval")
         gr.Markdown(
-            "Upload one audio or video file (at least 5 seconds) to find the five closest "
-            "reference recordings and their matching excerpts. For video, retrieval uses "
-            "only the audio track. Longer recordings may take more time."
+            "Upload one audio or video file (at least 5 seconds). Audio longer than 30 seconds "
+            "is searched in consecutive 30-second segments. Select a segment to hear its "
+            "Top-5 matches. For video, retrieval uses only the audio track."
         )
         query_file = gr.File(
             file_count="single",
@@ -170,43 +272,57 @@ def build_demo(reference_rows, workers, threshold_enabled):
             type="filepath",
             label="Query file — WAV, MP3, FLAC, OGG, M4A, or MP4",
         )
-        query_audio = gr.Audio(label="Query audio preview", interactive=False, visible=False)
-        query_video = gr.Video(
-            format=None,
-            include_audio=True,
-            label="Query video preview",
-            interactive=False,
-            visible=False,
-        )
+        with gr.Accordion("Uploaded file preview", open=False):
+            query_audio = gr.Audio(label="Original query audio", interactive=False, visible=False)
+            query_video = gr.Video(
+                format=None,
+                include_audio=True,
+                label="Original query video",
+                interactive=False,
+                visible=False,
+            )
         search_button = gr.Button("Search", variant="primary")
-        threshold_note = (
-            f"For 30-second queries, the Top-1 result is compared with the provisional "
-            f"{ACCEPTANCE_THRESHOLD:.3f} threshold, validated only with WAV queries. "
-            if threshold_enabled else
-            "This library has no checked threshold, so only rankings are shown. "
-        )
-        gr.Markdown(
-            f"Searching {len(reference_rows)} references with ΔChroma and subsequence DTW. "
-            + threshold_note
-            + "Lower distance means more similar. Only Top-1 determines the threshold decision. "
-            "Other lengths show rankings only. A threshold decision is not proof of the same work; "
-            "listen to check the estimated intervals."
-        )
+        search_status = gr.Markdown()
         if not ffmpeg_available:
             gr.Markdown(
                 "WAV queries are available now. To enable MP3, FLAC, OGG, M4A, and MP4, "
                 "install the project dependencies with `python -m pip install -r requirements.txt`. "
                 "If FFmpeg is still unavailable, install it on your computer and restart the demo."
             )
-        decision_output = gr.Markdown()
-        result_outputs = []
-        for rank in range(1, 6):
-            with gr.Group(elem_classes=["result-card"]):
-                with gr.Row():
-                    description = gr.HTML()
-                    reference_audio = gr.Audio(label=f"Rank {rank} matched excerpt", interactive=False)
-            result_outputs.extend([description, reference_audio])
-        all_outputs = [decision_output] + result_outputs
+        segment_state = gr.State([])
+        with gr.Column(visible=False) as results_panel:
+            gr.Markdown("## Segment results")
+            segment_choice = gr.Dropdown(
+                label="Select a query segment", choices=[], interactive=True,
+            )
+            with gr.Row():
+                segment_audio = gr.Audio(
+                    label="Selected query segment", interactive=False,
+                )
+                decision_output = gr.Markdown()
+            threshold_note = (
+                f"A full 30-second segment uses the provisional {ACCEPTANCE_THRESHOLD:.3f} "
+                "threshold, validated only with WAV queries. "
+                if threshold_enabled else
+                "This library has no checked threshold. "
+            )
+            gr.Markdown(
+                f"Top-5 matches from {len(reference_rows)} references. Lower distance means "
+                "more similar. " + threshold_note +
+                "Only the selected segment's Top-1 determines its decision; "
+                "there is no whole-recording decision."
+            )
+            result_outputs = []
+            for rank in range(1, 6):
+                with gr.Group(elem_classes=["result-card"]):
+                    with gr.Row():
+                        description = gr.HTML()
+                        reference_audio = gr.Audio(
+                            label=f"Rank {rank} matched excerpt", interactive=False,
+                        )
+                result_outputs.extend([description, reference_audio])
+        display_outputs = [segment_audio, decision_output] + result_outputs
+        all_outputs = [segment_state, results_panel, segment_choice, search_status] + display_outputs
         search_button.click(
             clear_results,
             outputs=all_outputs,
@@ -216,17 +332,30 @@ def build_demo(reference_rows, workers, threshold_enabled):
                     player.pause();
                     player.currentTime = 0;
                 });
-                return [null, ...Array.from({length: 5}, () => [
-                    null, {__type__: "update", value: null, playback_position: 0}
-                ]).flat()];
+                return [[],
+                    {__type__: "update", visible: false},
+                    {__type__: "update", choices: [], value: null},
+                    null,
+                    {__type__: "update", value: null, playback_position: 0},
+                    null,
+                    ...Array.from({length: 5}, () => [
+                        null, {__type__: "update", value: null, playback_position: 0}
+                    ]).flat()
+                ];
             }""",
             queue=False,
         ).then(
             retrieve,
             inputs=query_file,
             outputs=all_outputs,
-            show_progress="minimal",
+            show_progress="hidden",
             concurrency_limit=1,
+        )
+        segment_choice.input(
+            select_segment,
+            inputs=[segment_choice, segment_state],
+            outputs=display_outputs,
+            show_progress="minimal",
         )
         query_file.change(
             preview_query, inputs=query_file, outputs=[query_audio, query_video],

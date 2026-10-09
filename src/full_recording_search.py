@@ -1,7 +1,7 @@
 """Search full MusicNet recordings with the validated Delta Chroma method."""
 
 import csv
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -104,6 +104,36 @@ def score_reference(task):
 
 def search_audio_top_k(query_path, reference_rows, workers=4, top_k=5):
     """Return the closest recordings and their approximate matched intervals."""
+    samples, sample_rate = load_mono_audio(query_path, target_sample_rate=SAMPLE_RATE)
+    return search_samples_top_k(samples, sample_rate, reference_rows, workers, top_k)
+
+
+def search_samples_top_k(samples, sample_rate, reference_rows, workers=4, top_k=5, pool=None):
+    """Search samples already loaded as mono audio, without reading the file again."""
+    matches = None
+    for _, _, result in iter_search_samples_top_k(
+        samples, sample_rate, reference_rows, workers, top_k, pool
+    ):
+        if result is not None:
+            matches = result
+    return matches
+
+
+def _score_references(query_delta, reference_rows, workers, pool):
+    tasks = ((query_delta, row) for row in reference_rows)
+    if workers == 1:
+        yield from map(score_reference, tasks)
+    elif pool is None:
+        with ProcessPoolExecutor(max_workers=workers) as new_pool:
+            yield from _score_references(query_delta, reference_rows, workers, new_pool)
+    else:
+        futures = [pool.submit(score_reference, task) for task in tasks]
+        for future in as_completed(futures):
+            yield future.result()
+
+
+def iter_search_samples_top_k(samples, sample_rate, reference_rows, workers=4, top_k=5, pool=None):
+    """Yield completed reference counts, then the final Top-K matches."""
     if not reference_rows:
         raise ValueError("No reference recordings are available")
     if workers < 1:
@@ -111,18 +141,18 @@ def search_audio_top_k(query_path, reference_rows, workers=4, top_k=5):
     if not 1 <= top_k <= len(reference_rows):
         raise ValueError("top_k must be between 1 and the reference count")
 
-    samples, sample_rate = load_mono_audio(query_path, target_sample_rate=SAMPLE_RATE)
+    if sample_rate != SAMPLE_RATE:
+        raise ValueError(f"Query samples must use {SAMPLE_RATE} Hz")
     duration = len(samples) / sample_rate
     if duration < MIN_QUERY_SECONDS:
         raise ValueError("Please upload at least 5 seconds of audio")
     _, query_chroma = extract_cqt_and_chroma(samples, sample_rate, hop_length=HOP_LENGTH)
     query_delta = chroma_delta(query_chroma, DELTA_HALF_WINDOW)
-    tasks = ((query_delta, row) for row in reference_rows)
-    if workers == 1:
-        scored = list(map(score_reference, tasks))
-    else:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            scored = list(pool.map(score_reference, tasks, chunksize=1))
+    scored = []
+    total = len(reference_rows)
+    for completed, item in enumerate(_score_references(query_delta, reference_rows, workers, pool), 1):
+        scored.append(item)
+        yield completed, total, None
     ranked = sorted(
         (item for item in scored if np.isfinite(item[0])),
         key=lambda item: (item[0], item[2]["musicnet_id"]),
@@ -148,7 +178,7 @@ def search_audio_top_k(query_path, reference_rows, workers=4, top_k=5):
             query_seconds=duration,
             reference_audio_path=row["audio_path"],
         ))
-    return matches
+    yield total, total, matches
 
 
 def search_audio(query_path, reference_rows, workers=4):
