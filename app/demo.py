@@ -43,6 +43,9 @@ RESULT_CARD_CSS = """
 .result-card {
     margin-bottom: 12px;
 }
+.result-match-row {
+    align-items: center !important;
+}
 .match-score {
     font-size: 1.2rem;
     font-weight: 700;
@@ -59,7 +62,7 @@ def format_decision(matches, threshold_enabled, query_format_checked=True):
     """Apply the validation threshold only to a 30-second Top-1 result."""
     if not threshold_enabled:
         return (
-            "### Threshold not applied\n\n"
+            "### Top-1 assessment: Threshold not applied\n\n"
             "This reference library has not been checked against the 0.265 threshold. "
             "The Top-5 list below is for listening and comparison only."
         ), False
@@ -67,7 +70,7 @@ def format_decision(matches, threshold_enabled, query_format_checked=True):
     top_match = matches[0]
     if abs(top_match.query_seconds - EVALUATED_QUERY_SECONDS) > QUERY_DURATION_TOLERANCE:
         return (
-            "### Threshold not applied\n\n"
+            "### Top-1 assessment: Threshold not applied\n\n"
             f"This query is {top_match.query_seconds:.2f} seconds long. "
             "The 0.265 rule was checked only with 30-second queries. "
             "The Top-5 list below is for listening and comparison only."
@@ -80,14 +83,14 @@ def format_decision(matches, threshold_enabled, query_format_checked=True):
     )
     if top_match.score <= ACCEPTANCE_THRESHOLD:
         return (
-            "### Possible match\n\n"
+            "### Top-1 assessment: Possible match\n\n"
             f"Top-1: **{top_match.composer} — {top_match.composition} — {top_match.movement}** "
             f"(distance {top_match.score:.6f} ≤ {ACCEPTANCE_THRESHOLD:.3f}). "
             "This is a screening result, not proof of the same work."
             + format_note
         ), True
     return (
-        "### No reliable match found\n\n"
+        "### Top-1 assessment: No reliable match found\n\n"
         f"The Top-1 distance is {top_match.score:.6f}, above the "
         f"{ACCEPTANCE_THRESHOLD:.3f} threshold. "
         "The Top-5 list below is still available for listening and comparison."
@@ -109,7 +112,7 @@ def format_match(rank, match, show_threshold_marker):
         f"<h3>Rank {rank}: {escape(match.composer)} — {escape(match.composition)} "
         f"— {escape(match.movement)}</h3>"
         f"<p>Reference ID: <code>{escape(str(match.musicnet_id))}</code><br>"
-        f"Matched interval: <strong>{match.start_seconds:.2f}–{match.end_seconds:.2f} s</strong></p>"
+        f"Matched interval in reference recording: <strong>{match.start_seconds:.2f}–{match.end_seconds:.2f} s</strong></p>"
         f"<p class='match-score {score_class}'>Distance: {match.score:.6f} {status}</p>"
     )
 
@@ -156,7 +159,8 @@ def build_demo(reference_rows, workers, threshold_enabled):
 
     def display_segment(segment):
         clip_audio = gr.update(
-            value=(SAMPLE_RATE, segment["samples"]), visible=True, playback_position=0
+            value=(SAMPLE_RATE, segment["samples"]), visible=True, playback_position=0,
+            label=f"From your uploaded file · {segment['label']}",
         )
         if segment["error"]:
             return [clip_audio, f"### Search failed\n\n{segment['error']}"] + [
@@ -291,15 +295,15 @@ def build_demo(reference_rows, workers, threshold_enabled):
             )
         segment_state = gr.State([])
         with gr.Column(visible=False) as results_panel:
-            gr.Markdown("## Segment results")
+            gr.Markdown("## Your query segment")
             segment_choice = gr.Dropdown(
                 label="Select a query segment", choices=[], interactive=True,
             )
-            with gr.Row():
-                segment_audio = gr.Audio(
-                    label="Selected query segment", interactive=False,
-                )
-                decision_output = gr.Markdown()
+            segment_audio = gr.Audio(
+                label="From your uploaded file", interactive=False,
+            )
+            gr.Markdown("---\n\n## Reference matches")
+            decision_output = gr.Markdown()
             threshold_note = (
                 f"A full 30-second segment uses the provisional {ACCEPTANCE_THRESHOLD:.3f} "
                 "threshold, validated only with WAV queries. "
@@ -315,10 +319,10 @@ def build_demo(reference_rows, workers, threshold_enabled):
             result_outputs = []
             for rank in range(1, 6):
                 with gr.Group(elem_classes=["result-card"]):
-                    with gr.Row():
+                    with gr.Row(elem_classes=["result-match-row"]):
                         description = gr.HTML()
                         reference_audio = gr.Audio(
-                            label=f"Rank {rank} matched excerpt", interactive=False,
+                            label=f"Rank {rank} · Reference recording excerpt", interactive=False,
                         )
                 result_outputs.extend([description, reference_audio])
         display_outputs = [segment_audio, decision_output] + result_outputs
