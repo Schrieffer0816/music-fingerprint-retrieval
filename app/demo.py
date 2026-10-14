@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 import gradio as gr  # noqa: E402
 
-from src.audio_io import load_mono_audio  # noqa: E402
+from src.audio_io import load_mono_audio, skip_leading_silence  # noqa: E402
 from src.full_recording_search import (  # noqa: E402
     DEFAULT_INDEX,
     DEFAULT_MANIFEST,
@@ -185,7 +185,7 @@ def build_demo(reference_rows, workers, threshold_enabled):
             return clear_display()
         return display_segment(segments[int(index)])
 
-    def retrieve(query_file_path):
+    def retrieve(query_file_path, skip_silence):
         if not query_file_path:
             raise gr.Error("Please upload one audio file or MP4 video.")
 
@@ -194,18 +194,26 @@ def build_demo(reference_rows, workers, threshold_enabled):
             with tempfile.TemporaryDirectory(prefix="music-fingerprint-query-") as temp_dir:
                 query_path, wav_source = prepare_query_audio(query_file_path, temp_dir)
                 samples, sample_rate = load_mono_audio(query_path, SAMPLE_RATE)
+                skipped_seconds = 0.0
+                if skip_silence:
+                    samples, skipped_seconds = skip_leading_silence(samples, sample_rate)
                 clips = split_query_segments(samples, sample_rate)
                 total = len(clips)
                 dropped_seconds = len(samples) / sample_rate - clips[-1][1]
+                silence_note = (
+                    f"Skipped {skipped_seconds:.2f} s of leading silence. "
+                    "Query times refer to the original uploaded file.\n\n"
+                    if skip_silence else ""
+                )
                 segments = []
                 pool_context = ProcessPoolExecutor(max_workers=workers) if workers > 1 else nullcontext(None)
                 with pool_context as pool:
                     for index, (start, end, clip) in enumerate(clips):
                         yield [gr.skip(), gr.skip(), gr.skip(),
-                               f"Segment {index + 1}/{total}: preparing features..."] + [gr.skip()] * 12
+                               silence_note + f"Segment {index + 1}/{total}: preparing features..."] + [gr.skip()] * 12
                         label = (
                             f"Segment {index + 1}: "
-                            f"{format_query_time(start)}–{format_query_time(end)}"
+                            f"{format_query_time(start + skipped_seconds)}–{format_query_time(end + skipped_seconds)}"
                         )
                         segment = {
                             "label": label,
@@ -230,7 +238,7 @@ def build_demo(reference_rows, workers, threshold_enabled):
                                     )
                                     if completed == reference_total:
                                         status += " — locating Top-5 excerpts..."
-                                    yield [gr.skip(), gr.skip(), gr.skip(), status] + [gr.skip()] * 12
+                                    yield [gr.skip(), gr.skip(), gr.skip(), silence_note + status] + [gr.skip()] * 12
                                     last_update = monotonic()
                         except (ValueError, RuntimeError, OSError) as error:
                             segment["error"] = str(error)
@@ -250,7 +258,7 @@ def build_demo(reference_rows, workers, threshold_enabled):
                             selector = gr.update(choices=choices)
                             display = [gr.skip()] * 12
                             show_results = gr.skip()
-                        yield [segments.copy(), show_results, selector, status] + display
+                        yield [segments.copy(), show_results, selector, silence_note + status] + display
         except (FileNotFoundError, OSError, ValueError, RuntimeError) as error:
             raise gr.Error(str(error)) from error
 
@@ -285,6 +293,10 @@ def build_demo(reference_rows, workers, threshold_enabled):
                 interactive=False,
                 visible=False,
             )
+        skip_silence = gr.Checkbox(
+            label="Skip leading silence", value=False,
+            info="Start near the first sustained sound, keeping a short lead-in. Query times stay relative to the original file.",
+        )
         search_button = gr.Button("Search", variant="primary")
         search_status = gr.Markdown()
         if not ffmpeg_available:
@@ -350,7 +362,7 @@ def build_demo(reference_rows, workers, threshold_enabled):
             queue=False,
         ).then(
             retrieve,
-            inputs=query_file,
+            inputs=[query_file, skip_silence],
             outputs=all_outputs,
             show_progress="hidden",
             concurrency_limit=1,
@@ -366,6 +378,7 @@ def build_demo(reference_rows, workers, threshold_enabled):
             show_progress="hidden",
         )
         query_file.change(clear_results, outputs=all_outputs, show_progress="hidden")
+        skip_silence.change(clear_results, outputs=all_outputs, show_progress="hidden")
     return demo
 
 
